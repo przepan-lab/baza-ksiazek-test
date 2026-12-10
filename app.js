@@ -9,12 +9,12 @@ let busy = false;
 let draftId;
 el('client').value = localStorage.getItem('test-client-id') || '590992447770-stslv1290o1e35eumq2rogql3199sjol.apps.googleusercontent.com';
 el('settings').open = !el('client').value;
-document.querySelector('main > small').textContent = 'Wersja testowa 4';
+document.querySelector('main > small').textContent = 'Wersja testowa 5';
 
 function controls() {
   el('save').disabled = el('refresh').disabled = !token || busy;
   el('login').disabled = el('client').disabled = busy;
-  el('titleInput').readOnly = el('author').readOnly = busy;
+  el('editor').disabled = busy;
 }
 
 async function task(action) {
@@ -79,16 +79,223 @@ async function read() {
 
 function mergeSnapshot(data, books) {
   if (data.version !== 1 || !Array.isArray(data.books) || !data.books.every(b => b && typeof b.title === 'string' && typeof b.author === 'string' && typeof b.id === 'string')) throw Error('Nieprawidłowy format pliku testowego.');
-  for (const book of data.books) books.set(book.id, book);
+  for (const book of data.books) {
+    const old = books.get(book.id);
+    if (!old || (book.revision || 0) > (old.revision || 0) ||
+        (book.revision === old.revision && (book.changeId || '') > (old.changeId || ''))) books.set(book.id, book);
+  }
 }
 
+const profiles = {
+  "Książka": {
+    "title": "Tytuł książki",
+    "creator": "Autor",
+    "add": "Dodaj autora",
+    "fields": [
+      "publisher"
+    ],
+    "isbn": true,
+    "required": true
+  },
+  "Audiobook": {
+    "title": "Tytuł audiobooka",
+    "creator": "Autor",
+    "add": "Dodaj autora",
+    "fields": [
+      "narrator",
+      "duration"
+    ],
+    "isbn": true,
+    "required": true
+  },
+  "Komiks": {
+    "title": "Tytuł komiksu",
+    "creator": "Autor / scenarzysta",
+    "add": "Dodaj autora",
+    "fields": [
+      "artist",
+      "volume"
+    ],
+    "isbn": true,
+    "required": true
+  },
+  "Czasopismo": {
+    "title": "Tytuł czasopisma",
+    "creator": "Autor / redakcja",
+    "add": "Dodaj autora lub redakcję",
+    "fields": [
+      "issue",
+      "issn"
+    ],
+    "isbn": false,
+    "required": false
+  },
+  "CD": {
+    "title": "Tytuł albumu",
+    "creator": "Wykonawca / zespół",
+    "add": "Dodaj wykonawcę",
+    "fields": [
+      "label",
+      "catalogNumber"
+    ],
+    "isbn": false,
+    "required": false
+  },
+  "DVD": {
+    "title": "Tytuł filmu lub nagrania",
+    "creator": "Reżyser / twórca",
+    "add": "Dodaj twórcę",
+    "fields": [
+      "duration",
+      "edition"
+    ],
+    "isbn": false,
+    "required": false
+  },
+  "Płyta winylowa": {
+    "title": "Tytuł albumu",
+    "creator": "Wykonawca / zespół",
+    "add": "Dodaj wykonawcę",
+    "fields": [
+      "speed",
+      "label",
+      "catalogNumber"
+    ],
+    "isbn": false,
+    "required": false
+  },
+  "Inne": {
+    "title": "Nazwa pozycji",
+    "creator": "Twórca",
+    "add": "Dodaj twórcę",
+    "fields": [
+      "format"
+    ],
+    "isbn": false,
+    "required": false
+  }
+};
+const fields = {
+  "publisher": {
+    "label": "Wydawnictwo"
+  },
+  "narrator": {
+    "label": "Lektor"
+  },
+  "duration": {
+    "label": "Czas trwania",
+    "placeholder": "np. 2 godz. 15 min"
+  },
+  "artist": {
+    "label": "Rysunki",
+    "placeholder": "Imię i nazwisko rysownika"
+  },
+  "volume": {
+    "label": "Tom lub zeszyt"
+  },
+  "issue": {
+    "label": "Numer wydania",
+    "placeholder": "np. 3/2026"
+  },
+  "issn": {
+    "label": "ISSN",
+    "placeholder": "np. 1234-5679"
+  },
+  "label": {
+    "label": "Wytwórnia"
+  },
+  "catalogNumber": {
+    "label": "Numer katalogowy"
+  },
+  "edition": {
+    "label": "Wersja wydania",
+    "placeholder": "np. wydanie dwupłytowe"
+  },
+  "speed": {
+    "label": "Prędkość obrotowa",
+    "options": [
+      "16⅔ obr./min",
+      "33⅓ obr./min",
+      "45 obr./min",
+      "78 obr./min"
+    ]
+  },
+  "format": {
+    "label": "Rodzaj lub format",
+    "placeholder": "np. mapa, kaseta"
+  }
+};
+let editing;
+for (const type of Object.keys(profiles)) el('mediaType').add(new Option(type,type));
+for (const [key,spec] of Object.entries(fields)) {
+  const label = document.createElement('label');
+  const input = document.createElement(spec.options ? 'select' : 'input');
+  input.id = 'media-' + key;
+  if (spec.options) {
+    for (const option of ['', ...spec.options]) input.add(new Option(option,option));
+  } else {
+    input.maxLength = 500;
+    input.placeholder = spec.placeholder || '';
+  }
+  label.append(spec.label,input);
+  el('specific').append(label);
+}
+function profileForm() {
+  const profile = profiles[el('mediaType').value];
+  el('titleLabel').textContent = profile.title;
+  el('creatorLabel').textContent = profile.creator;
+  el('isbnRow').hidden = !profile.isbn;
+  for (const key of Object.keys(fields)) el('media-'+key).parentElement.hidden = !profile.fields.includes(key);
+}
+el('mediaType').onchange = profileForm;
+function openForm(book) {
+  editing = book;
+  draftId = undefined;
+  el('form').reset();
+  el('heading').textContent = book ? 'Edytuj pozycję' : 'Dodaj pozycję';
+  el('cancel').hidden = !book;
+  if (book) {
+    el('titleInput').value = book.title;
+    el('author').value = (book.authors || [book.author]).join('\n');
+    el('mediaType').value = book.mediaType || 'Książka';
+    for (const key of ['isbn','year','category','notes']) el(key).value = book[key] || '';
+    for (const key of Object.keys(fields)) el('media-'+key).value = book.mediaDetails?.[key] || '';
+  }
+  profileForm();
+  el('more').open = Boolean(book);
+}
+el('cancel').onclick = () => openForm();
+profileForm();
 function render(books) {
   el('books').replaceChildren();
+  el('categories').replaceChildren(...[...new Set(books.map(b => b.category).filter(Boolean))].sort().map(c => new Option(c,c)));
   for (const book of [...books].reverse()) {
     const row = document.createElement('li');
     const author = document.createElement('small');
     author.textContent = book.author;
-    row.append(book.title, author);
+    const card = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.append(book.title,author);
+    card.append(summary);
+    const type = book.mediaType || 'Książka';
+    const values = [['Typ nośnika',type],['ISBN',book.isbn],['Rok wydania',book.year],['Kategoria',book.category],
+      ...profiles[type].fields.map(k => [fields[k].label,book.mediaDetails?.[k]]),['Notatki',book.notes]];
+    for (const [label,value] of values) {
+      if (!value) continue;
+      const line = document.createElement('p');
+      line.textContent = label + ': ' + value;
+      card.append(line);
+    }
+    const edit = document.createElement('button');
+    edit.textContent = 'Edytuj';
+    edit.onclick = () => {
+      if (busy) return;
+      openForm(book);
+      el('heading').scrollIntoView();
+      el('titleInput').focus();
+    };
+    card.append(edit);
+    row.append(card);
     el('books').append(row);
   }
   el('empty').textContent = books.length ? '' : 'Katalog jest pusty.';
@@ -107,6 +314,7 @@ el('login').onclick = () => task(async () => {
   if (!window.google?.accounts?.oauth2) throw Error('Logowanie Google jest chwilowo niedostępne. Odśwież stronę.');
   localStorage.setItem('test-client-id', client);
   token = '';
+  openForm();
   render([]);
   el('empty').textContent = '';
   draftId = undefined;
@@ -127,9 +335,22 @@ el('form').onsubmit = event => {
     if (!title) throw Error('Wpisz tytuł książki.');
     draftId ||= crypto.randomUUID();
     const current = await read();
-    const needsUpload = !current.books.some(book => book.id === draftId);
+    const id = editing?.id || draftId;
+    const existing = current.books.find(book => book.id === id);
+    const needsUpload = existing?.changeId !== draftId;
     if (needsUpload) {
-      current.books.push({id:draftId,title,author:el('author').value.trim()});
+      if (editing && (!existing || existing.changeId !== editing.changeId)) {
+        render(current.books);
+        throw Error('Ta pozycja zmieniła się na innym urządzeniu. Otwórz ponownie jej kartę do edycji.');
+      }
+      const authors = el('author').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const mediaDetails = {...existing?.mediaDetails};
+      for (const key of Object.keys(fields)) mediaDetails[key] = el('media-'+key).value.trim();
+      const book = {...existing,id,title,authors,author:authors.join(', '),mediaType:el('mediaType').value,
+        mediaDetails,revision:(existing?.revision || 0)+1,changeId:draftId};
+      for (const key of ['isbn','year','category','notes']) book[key] = el(key).value.trim();
+      if (existing) current.books[current.books.indexOf(existing)] = book;
+      else current.books.push(book);
       const body = JSON.stringify({version:1,snapshotFormat:4,books:current.books});
       if (current.id) {
         await request(upload + '/' + current.id + '?uploadType=media&keepRevisionForever=true',{
@@ -143,7 +364,7 @@ el('form').onsubmit = event => {
       }
     }
     const confirmed = await read();
-    if (!confirmed.books.some(book => book.id === draftId)) throw Error('Dysk nie potwierdził wpisu. Ponów zapis.');
+    if (!confirmed.books.some(book => book.id === id && book.changeId === draftId)) throw Error('Dysk nie potwierdził wpisu. Ponów zapis.');
     render(confirmed.books);
     // Retire only application-managed checkpoints incorporated by this upload.
     // Keep two generations for recovery. A failed cleanup is retried on later saves.
@@ -153,8 +374,7 @@ el('form').onsubmit = event => {
         await request(base + '/' + current.id + '/revisions/' + rev, {method:'DELETE'}).catch(() => {});
       }
     }
-    el('form').reset();
-    draftId = undefined;
+    openForm();
     el('status').textContent = 'Zapisano na Dysku.';
     el('titleInput').focus();
   });
