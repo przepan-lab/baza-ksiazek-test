@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baza książek · wersja testowa</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f3eb;color:#28281f;font:1rem/1.5 system-ui}main{max-width:45rem;margin:auto;padding:clamp(1rem,5vw,3rem)}h1,h2{font-family:Georgia,serif}h1{font-size:clamp(2rem,7vw,3.8rem);margin:.3em 0}section{background:#fffcf6;padding:1.2rem;border:1px solid #d6cebe;border-radius:.9rem;margin:1rem 0}button,input{font:inherit;padding:.65rem .85rem;border-radius:.45rem;border:1px solid #897e69}button{background:#90472d;color:white;cursor:pointer}button:disabled{opacity:.55}label{display:block;margin:.5rem 0}input{display:block;width:100%;margin-top:.25rem}ul{padding:0;list-style:none}li{padding:.75rem 0;border-bottom:1px solid #dfdacd;overflow-wrap:anywhere}li small{display:block}button+button{margin:.4rem}summary{cursor:pointer}
+</style><main><small>Wersja testowa</small><h1>Baza książek</h1>
+<details id="settings"><summary>Ustawienia połączenia Google</summary><label>Identyfikator klienta Google OAuth<input id="client" placeholder="…apps.googleusercontent.com" autocomplete="off"></label></details>
+<p><button id="login">Połącz z Google</button> <button id="refresh" disabled>Odśwież listę</button></p><p id="status" role="status">Połącz się, aby otworzyć swój katalog testowy.</p>
+<section><h2>Dodaj książkę</h2><form id="form"><label>Tytuł<input id="titleInput" required maxlength="500"></label><label>Autor<input id="author" maxlength="500"></label><button id="save" disabled>Zapisz na Dysku</button></form></section>
+<section><h2>Twoje książki</h2><p id="empty"></p><ul id="books"></ul></section></main>
+<script src="https://accounts.google.com/gsi/client" async defer></script><script src="app.js?v=4" defer></script></html>
