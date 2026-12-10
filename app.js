@@ -9,12 +9,13 @@ let busy = false;
 let draftId;
 el('client').value = localStorage.getItem('test-client-id') || '590992447770-stslv1290o1e35eumq2rogql3199sjol.apps.googleusercontent.com';
 el('settings').open = !el('client').value;
-document.querySelector('main > small').textContent = 'Wersja testowa 5';
+document.querySelector('main > small').textContent = 'Wersja testowa 6';
 
 function controls() {
   el('save').disabled = el('refresh').disabled = !token || busy;
   el('login').disabled = el('client').disabled = busy;
   el('editor').disabled = busy;
+  el('placeTools').disabled = busy || !token;
 }
 
 async function task(action) {
@@ -50,12 +51,13 @@ async function read() {
   const params = new URLSearchParams({spaces:'appDataFolder', q:"trashed = false and name = '" + filename + "'", fields:'nextPageToken,files(id)',pageSize:'100'});
   const listing = await (await request(base + '?' + params)).json();
   if (listing.files.length > 1 || listing.nextPageToken) throw Error('Wykryto kilka plików testowych. Zapis wstrzymany.');
-  if (!listing.files.length) return {books:[]};
+  if (!listing.files.length) return {books:[],nodes:[],managed:[]};
   const id = listing.files[0].id;
   const response = await request(base + '/' + id + '?alt=media');
   const data = await response.json();
   const books = new Map();
-  mergeSnapshot(data, books);
+  const nodes = new Map();
+  mergeSnapshot(data, books, nodes);
   const managed = [];
   if (data.snapshotFormat === 4) {
     // Concurrent uploads create distinct, pinned revisions of the same file.
@@ -68,18 +70,23 @@ async function read() {
       for (const rev of page.revisions || []) {
         if (!rev.keepForever) continue;
         const snapshot = await (await request(base + '/' + id + '/revisions/' + rev.id + '?alt=media')).json();
-        mergeSnapshot(snapshot, books);
+        mergeSnapshot(snapshot, books, nodes);
         if (snapshot.snapshotFormat === 4) managed.push(rev.id);
       }
       pageToken = page.nextPageToken;
     } while (pageToken);
   }
-  return {id, books:[...books.values()], managed};
+  return {id, books:[...books.values()], nodes:[...nodes.values()], managed};
 }
 
-function mergeSnapshot(data, books) {
+function mergeSnapshot(data, books, nodes) {
   if (data.version !== 1 || !Array.isArray(data.books) || !data.books.every(b => b && typeof b.title === 'string' && typeof b.author === 'string' && typeof b.id === 'string')) throw Error('Nieprawidłowy format pliku testowego.');
-  for (const book of data.books) {
+  mergeRecords(data.books, books);
+  mergeRecords(data.nodes || [], nodes);
+}
+
+function mergeRecords(records, books) {
+  for (const book of records) {
     const old = books.get(book.id);
     if (!old || (book.revision || 0) > (old.revision || 0) ||
         (book.revision === old.revision && (book.changeId || '') > (old.changeId || ''))) books.set(book.id, book);
@@ -252,6 +259,7 @@ function openForm(book) {
   editing = book;
   draftId = undefined;
   el('form').reset();
+  fillLocation(book?.placeId || '',book?.locationId || '');
   el('heading').textContent = book ? 'Edytuj pozycję' : 'Dodaj pozycję';
   el('cancel').hidden = !book;
   if (book) {
@@ -269,7 +277,15 @@ profileForm();
 function render(books) {
   el('books').replaceChildren();
   el('categories').replaceChildren(...[...new Set(books.map(b => b.category).filter(Boolean))].sort().map(c => new Option(c,c)));
+  const terms = fold(el('search').value).split(/\s+/).filter(Boolean);
   for (const book of [...books].reverse()) {
+    const filter = el('filter').value;
+    if (filter === 'unassigned' ? nodeMap.has(book.locationId) : filter && filter !== book.placeId && filter !== book.locationId) continue;
+    const place = nodeMap.get(book.placeId)?.name || '';
+    const location = nodeMap.get(book.locationId)?.name || '';
+    const haystack = fold([book.title,book.author,book.category,book.year,book.isbn,book.isbn?.replace(/[- ]/g,''),book.notes,
+      book.mediaType || 'Książka',...Object.values(book.mediaDetails || {}),place,location].join(' '));
+    if (!terms.every(term => haystack.includes(term))) continue;
     const row = document.createElement('li');
     const author = document.createElement('small');
     author.textContent = book.author;
@@ -278,7 +294,7 @@ function render(books) {
     summary.append(book.title,author);
     card.append(summary);
     const type = book.mediaType || 'Książka';
-    const values = [['Typ nośnika',type],['ISBN',book.isbn],['Rok wydania',book.year],['Kategoria',book.category],
+    const values = [['Miejsce',place],['Lokalizacja',location],['Typ nośnika',type],['ISBN',book.isbn],['Rok wydania',book.year],['Kategoria',book.category],
       ...profiles[type].fields.map(k => [fields[k].label,book.mediaDetails?.[k]]),['Notatki',book.notes]];
     for (const [label,value] of values) {
       if (!value) continue;
@@ -298,10 +314,10 @@ function render(books) {
     row.append(card);
     el('books').append(row);
   }
-  el('empty').textContent = books.length ? '' : 'Katalog jest pusty.';
+  el('empty').textContent = el('books').children.length ? '' : books.length ? 'Brak pasujących pozycji.' : 'Katalog jest pusty.';
 }
 async function refresh() {
-  render((await read()).books);
+  showCatalog(await read());
   el('status').textContent = 'Lista aktualna.';
 }
 el('refresh').onclick = () => task(refresh);
@@ -315,7 +331,7 @@ el('login').onclick = () => task(async () => {
   localStorage.setItem('test-client-id', client);
   token = '';
   openForm();
-  render([]);
+  showCatalog({books:[],nodes:[]});
   el('empty').textContent = '';
   draftId = undefined;
   token = await new Promise((resolve, reject) => {
@@ -340,18 +356,36 @@ el('form').onsubmit = event => {
     const needsUpload = existing?.changeId !== draftId;
     if (needsUpload) {
       if (editing && (!existing || existing.changeId !== editing.changeId)) {
-        render(current.books);
+        showCatalog(current);
         throw Error('Ta pozycja zmieniła się na innym urządzeniu. Otwórz ponownie jej kartę do edycji.');
       }
       const authors = el('author').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
       const mediaDetails = {...existing?.mediaDetails};
       for (const key of Object.keys(fields)) mediaDetails[key] = el('media-'+key).value.trim();
-      const book = {...existing,id,title,authors,author:authors.join(', '),mediaType:el('mediaType').value,
+      const placeId = el('place').value;
+      const locationId = el('location').value;
+      if ((placeId && !current.nodes.some(n => !n.deleted && n.id === placeId)) ||
+          (locationId && !current.nodes.some(n => !n.deleted && n.id === locationId && n.parent === placeId)))
+        throw Error('Lokalizacja zmieniła się. Odśwież katalog i wybierz ją ponownie.');
+      const book = {...existing,id,title,authors,placeId,locationId,author:authors.join(', '),mediaType:el('mediaType').value,
         mediaDetails,revision:(existing?.revision || 0)+1,changeId:draftId};
       for (const key of ['isbn','year','category','notes']) book[key] = el(key).value.trim();
       if (existing) current.books[current.books.indexOf(existing)] = book;
       else current.books.push(book);
-      const body = JSON.stringify({version:1,snapshotFormat:4,books:current.books});
+      await uploadCatalog(current);
+    }
+    const confirmed = await read();
+    if (!confirmed.books.some(book => book.id === id && book.changeId === draftId)) throw Error('Dysk nie potwierdził wpisu. Ponów zapis.');
+    showCatalog(confirmed);
+    if (needsUpload) await cleanRevisions(current,confirmed);
+    openForm();
+    el('status').textContent = 'Zapisano na Dysku.';
+    el('titleInput').focus();
+  });
+};
+
+async function uploadCatalog(current) {
+      const body = JSON.stringify({version:1,snapshotFormat:4,books:current.books,nodes:current.nodes});
       if (current.id) {
         await request(upload + '/' + current.id + '?uploadType=media&keepRevisionForever=true',{
           method:'PATCH', headers:{'Content-Type':'application/json'}, body
@@ -362,20 +396,103 @@ el('form').onsubmit = event => {
         const parts = [metadata,body].map(s => '--' + boundary + '\r\nContent-Type: application/json\r\n\r\n' + s + '\r\n');
         await request(upload + '?uploadType=multipart&keepRevisionForever=true',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body:parts.join('')+'--'+boundary+'--'});
       }
-    }
-    const confirmed = await read();
-    if (!confirmed.books.some(book => book.id === id && book.changeId === draftId)) throw Error('Dysk nie potwierdził wpisu. Ponów zapis.');
-    render(confirmed.books);
+}
+async function cleanRevisions(current,confirmed) {
     // Retire only application-managed checkpoints incorporated by this upload.
     // Keep two generations for recovery. A failed cleanup is retried on later saves.
-    if (needsUpload && current.id && current.managed.length > 2 &&
+    if (current.id && current.managed.length > 2 &&
         confirmed.managed.some(id => !current.managed.includes(id))) {
       for (const rev of current.managed.slice(0,-2)) {
         await request(base + '/' + current.id + '/revisions/' + rev, {method:'DELETE'}).catch(() => {});
       }
     }
-    openForm();
+}
+
+let catalog = {books:[], nodes:[]};
+let nodeMap = new Map();
+const fold = text => text.toLocaleLowerCase('pl').normalize('NFD').replace(/\p{M}/gu,'').replaceAll('ł','l');
+function children(parent) {
+  return [...nodeMap.values()].filter(n => n.parent === parent).sort((a,b) => a.name.localeCompare(b.name,'pl'));
+}
+function fillLocation(place,location) {
+  el('place').replaceChildren(new Option('Nie przypisano',''),...children('').map(n => new Option(n.name,n.id)));
+  el('place').value = nodeMap.has(place) ? place : '';
+  const options = el('place').value ? children(place) : [];
+  el('location').replaceChildren(new Option('Nie przypisano',''),...options.map(n => new Option(n.name,n.id)));
+  el('location').value = options.some(n => n.id === location) ? location : '';
+  el('location').disabled = !place;
+}
+el('place').onchange = () => fillLocation(el('place').value,'');
+function showCatalog(data) {
+  catalog = data;
+  nodeMap = new Map(data.nodes.filter(n => !n.deleted).map(n => [n.id,n]));
+  fillLocation(el('place').value,el('location').value);
+  const oldFilter = el('filter').value;
+  const filter = el('filter');
+  filter.replaceChildren(new Option('Wszystkie miejsca',''),new Option('Bez lokalizacji','unassigned'));
+  const expanded = new Set([...el('tree').querySelectorAll('details[open]')].map(e => e.dataset.id));
+  el('tree').replaceChildren();
+  for (const place of children('')) {
+    const group = document.createElement('details');
+    group.dataset.id = place.id;
+    group.open = expanded.has(place.id);
+    const title = document.createElement('summary');
+    title.textContent = place.name;
+    group.append(title);
+    filter.add(new Option(place.name,place.id));
+    const actions = document.createElement('div');
+    actions.append(action('Dodaj lokalizację',() => changeNode(null,place.id)),...nodeActions(place));
+    group.append(actions);
+    for (const loc of children(place.id)) {
+      filter.add(new Option(place.name+' / '+loc.name,loc.id));
+      const row = document.createElement('div');
+      row.append(action(loc.name,() => {
+        filter.value = loc.id;
+        render(catalog.books);
+        filter.scrollIntoView();
+      }),...nodeActions(loc));
+      group.append(row);
+    }
+    el('tree').append(group);
+  }
+  filter.value = nodeMap.has(oldFilter) || oldFilter === 'unassigned' ? oldFilter : '';
+  render(data.books);
+}
+function action(text,fn) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = text;
+  button.onclick = fn;
+  return button;
+}
+function nodeActions(node) {
+  return [action('Zmień nazwę',() => changeNode(node,node.parent)),action('Usuń',() => changeNode(node,node.parent,true))];
+}
+function changeNode(node,parent,remove=false) {
+  const kind = parent ? 'lokalizacji' : 'miejsca';
+  if (remove && !confirm('Usunąć „'+node.name+'”?')) return;
+  const name = remove ? node.name : prompt('Nazwa '+kind,node?.name || '')?.trim();
+  if (!name) return;
+  task(async () => {
+    const current = await read();
+    const active = current.nodes.filter(n => !n.deleted);
+    if (node && !active.some(n => n.id === node.id && n.changeId === node.changeId) ||
+        parent && !active.some(n => n.id === parent)) throw Error('Lista miejsc zmieniła się. Odśwież katalog.');
+    if (remove && (active.some(n => n.parent === node.id) ||
+        current.books.some(b => b.placeId === node.id || b.locationId === node.id)))
+      throw Error('Najpierw przenieś przypisane pozycje i usuń puste lokalizacje.');
+    if (!remove && active.some(n => n.id !== node?.id && n.parent === parent && fold(n.name) === fold(name)))
+      throw Error('Ta nazwa jest już używana.');
+    const next = {id:node?.id || crypto.randomUUID(),parent,name,deleted:remove,revision:(node?.revision || 0)+1,changeId:crypto.randomUUID()};
+    current.nodes = [...current.nodes.filter(n => n.id !== next.id),next];
+    await uploadCatalog(current);
+    const confirmed = await read();
+    showCatalog(confirmed);
+    if (!confirmed.nodes.some(n => n.changeId === next.changeId)) throw Error('Dysk nie potwierdził zmiany.');
+    await cleanRevisions(current,confirmed);
     el('status').textContent = 'Zapisano na Dysku.';
-    el('titleInput').focus();
   });
-};
+}
+el('addPlace').onclick = () => changeNode(null,'');
+el('search').oninput = el('filter').onchange = () => render(catalog.books);
+showCatalog(catalog);
