@@ -9,7 +9,7 @@ let busy = false;
 let draftId;
 el('client').value = localStorage.getItem('test-client-id') || '590992447770-stslv1290o1e35eumq2rogql3199sjol.apps.googleusercontent.com';
 el('settings').open = !el('client').value;
-document.querySelector('main > small').textContent = 'Wersja testowa 7';
+document.querySelector('main > small').textContent = 'Wersja testowa 8';
 
 function controls() {
   el('save').disabled = el('refresh').disabled = !token || busy;
@@ -44,40 +44,63 @@ async function request(url, options = {}) {
     throw Error('Sesja wygasła. Połącz się ponownie.');
   }
   if (response.status === 412) throw Error('Katalog zmienił się na innym urządzeniu. Ponów zapis.');
-  if (!response.ok) throw Error('Dysk Google (' + stage + ') zwrócił błąd ' + response.status + '. Spróbuj ponownie.');
+  if (!response.ok) {
+    const error = Error('Dysk Google (' + stage + ') zwrócił błąd ' + response.status + '. Spróbuj ponownie.');
+    error.status = response.status;
+    throw error;
+  }
   return response;
 }
 
-async function read() {
-  const params = new URLSearchParams({spaces:'appDataFolder', q:"trashed = false and name = '" + filename + "'", fields:'nextPageToken,files(id)',pageSize:'100'});
+// Keep only immutable Drive revisions in memory, scoped to this login and file.
+const revisionCache = new Map();
+let cachedFileId;
+async function read(retry = true) {
+  const params = new URLSearchParams({spaces:'appDataFolder', q:"trashed = false and name = '" + filename + "'", fields:'nextPageToken,files(id,headRevisionId)',pageSize:'100'});
   const listing = await (await request(base + '?' + params)).json();
   if (listing.files.length > 1 || listing.nextPageToken) throw Error('Wykryto kilka plików testowych. Zapis wstrzymany.');
-  if (!listing.files.length) return {books:[],nodes:[],managed:[]};
-  const id = listing.files[0].id;
-  const response = await request(base + '/' + id + '?alt=media');
-  const data = await response.json();
+  const file = listing.files[0];
+  if (file?.id !== cachedFileId) {
+    revisionCache.clear();
+    cachedFileId = file?.id;
+  }
+  if (!file) return {books:[],nodes:[],managed:[]};
+  const {id,headRevisionId} = file;
+  const pinned = [];
+  let pageToken;
+  do {
+    const query = new URLSearchParams({fields:'nextPageToken,revisions(id,keepForever)', pageSize:'1000'});
+    if (pageToken) query.set('pageToken',pageToken);
+    const page = await (await request(base + '/' + id + '/revisions?' + query)).json();
+    for (const rev of page.revisions || []) if (rev.keepForever) pinned.push(rev.id);
+    pageToken = page.nextPageToken;
+  } while (pageToken);
   const books = new Map();
   const nodes = new Map();
-  mergeSnapshot(data, books, nodes);
   const managed = [];
-  if (data.snapshotFormat === 4) {
-    // Concurrent uploads create distinct, pinned revisions of the same file.
-    // Read every pinned branch before folding its books into the next snapshot.
-    let pageToken;
-    do {
-      const query = new URLSearchParams({fields:'nextPageToken,revisions(id,keepForever)', pageSize:'1000'});
-      if (pageToken) query.set('pageToken', pageToken);
-      const page = await (await request(base + '/' + id + '/revisions?' + query)).json();
-      for (const rev of page.revisions || []) {
-        if (!rev.keepForever) continue;
-        const snapshot = await (await request(base + '/' + id + '/revisions/' + rev.id + '?alt=media')).json();
-        mergeSnapshot(snapshot, books, nodes);
-        if (snapshot.snapshotFormat === 4) managed.push(rev.id);
-      }
-      pageToken = page.nextPageToken;
-    } while (pageToken);
+  // Legacy files may have no pinned head or Drive may omit headRevisionId.
+  if (!pinned.includes(headRevisionId)) {
+    const head = await request(base + '/' + id + '?alt=media');
+    mergeSnapshot(await head.json(),books,nodes);
   }
-  return {id, books:[...books.values()], nodes:[...nodes.values()], managed};
+  for (const rev of pinned) {
+    let snapshot = revisionCache.get(rev);
+    if (!snapshot) {
+      try {
+        const response = await request(base + '/' + id + '/revisions/' + rev + '?alt=media');
+        snapshot = await response.json();
+      } catch (error) {
+        if (error.status === 404 && retry) return read(false);
+        throw error;
+      }
+    }
+    mergeSnapshot(snapshot,books,nodes);
+    if (snapshot.snapshotFormat === 4) managed.push(rev);
+    revisionCache.set(rev,snapshot);
+    if (revisionCache.size > 6) revisionCache.delete(revisionCache.keys().next().value);
+  }
+  for (const rev of revisionCache.keys()) if (!pinned.includes(rev)) revisionCache.delete(rev);
+  return {id,books:[...books.values()],nodes:[...nodes.values()],managed};
 }
 
 function mergeSnapshot(data, books, nodes) {
@@ -331,6 +354,8 @@ el('login').onclick = () => task(async () => {
   if (!window.google?.accounts?.oauth2) throw Error('Logowanie Google jest chwilowo niedostępne. Odśwież stronę.');
   localStorage.setItem('test-client-id', client);
   token = '';
+  revisionCache.clear();
+  cachedFileId = undefined;
   resetBackups();
   openForm();
   showCatalog({books:[],nodes:[]});
