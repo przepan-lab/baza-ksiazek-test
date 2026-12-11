@@ -9,12 +9,13 @@ let busy = false;
 let draftId;
 el('client').value = localStorage.getItem('test-client-id') || '590992447770-stslv1290o1e35eumq2rogql3199sjol.apps.googleusercontent.com';
 el('settings').open = !el('client').value;
-document.querySelector('main > small').textContent = 'Wersja testowa 6';
+document.querySelector('main > small').textContent = 'Wersja testowa 7';
 
 function controls() {
   el('save').disabled = el('refresh').disabled = !token || busy;
   el('login').disabled = el('client').disabled = busy;
   el('editor').disabled = busy;
+  el('backupTools').disabled = busy || !token;
   el('placeTools').disabled = busy || !token;
 }
 
@@ -330,6 +331,7 @@ el('login').onclick = () => task(async () => {
   if (!window.google?.accounts?.oauth2) throw Error('Logowanie Google jest chwilowo niedostępne. Odśwież stronę.');
   localStorage.setItem('test-client-id', client);
   token = '';
+  resetBackups();
   openForm();
   showCatalog({books:[],nodes:[]});
   el('empty').textContent = '';

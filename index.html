@@ -19,5 +19,10 @@
 <div id="specific"></div>
 <label>Notatki<textarea id="notes" rows="3" maxlength="30000"></textarea></label></details>
 <p><button id="save" disabled>Zapisz na Dysku</button> <button type="button" id="cancel" hidden>Anuluj edycję</button></p></fieldset></form></section>
-<section><h2>Twoje książki</h2><label>Szukaj w katalogu<input type="search" id="search" placeholder="Tytuł, autor, ISBN lub miejsce"></label><label>Filtr lokalizacji<select id="filter"></select></label><p id="empty"></p><ul id="books"></ul></section></main>
-<script src="https://accounts.google.com/gsi/client" async defer></script><script src="app.js?v=6" defer></script></html>
+<section><h2>Twoje książki</h2><label>Szukaj w katalogu<input type="search" id="search" placeholder="Tytuł, autor, ISBN lub miejsce"></label><label>Filtr lokalizacji<select id="filter"></select></label><p id="empty"></p><ul id="books"></ul></section><section><details><summary><strong>Kopie zapasowe i import CSV</strong></summary><fieldset id="backupTools" disabled>
+<p><button id="downloadCsv">Pobierz kopię CSV</button> <button id="driveBackup">Zapisz kopię na Dysku</button></p>
+<label>Import z urządzenia<input type="file" id="csvFile" accept=".csv,text/csv"></label>
+<button id="listBackups">Pokaż kopie z Dysku</button><label id="backupChoice" hidden>Kopia na Dysku<select id="backupSelect"></select></label>
+<button id="previewBackup" hidden>Sprawdź kopię</button><p role="status" id="preview"></p><button id="importCsv" hidden>Dodaj brakujące wpisy</button>
+</fieldset></details></section></main>
+<script src="https://accounts.google.com/gsi/client" async defer></script><script src="app.js?v=7" defer></script><script src="backup.js?v=7" defer></script></html>
