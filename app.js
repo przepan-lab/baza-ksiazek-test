@@ -9,7 +9,7 @@ let busy = false;
 let draftId;
 el('client').value = localStorage.getItem('test-client-id') || '590992447770-stslv1290o1e35eumq2rogql3199sjol.apps.googleusercontent.com';
 el('settings').open = !el('client').value;
-document.querySelector('main > small').textContent = 'Wersja testowa 8';
+document.querySelector('main > small').textContent = 'Wersja testowa 9';
 
 function controls() {
   el('save').disabled = el('refresh').disabled = !token || busy;
@@ -275,11 +275,13 @@ function profileForm() {
   const profile = profiles[el('mediaType').value];
   el('titleLabel').textContent = profile.title;
   el('creatorLabel').textContent = profile.creator;
-  el('isbnRow').hidden = !profile.isbn;
+  el('isbnRow').hidden = el('scanActions').hidden = !profile.isbn;
+  el('seriesScan').hidden = Boolean(editing);
   for (const key of Object.keys(fields)) el('media-'+key).parentElement.hidden = !profile.fields.includes(key);
 }
 el('mediaType').onchange = profileForm;
 function openForm(book) {
+  document.dispatchEvent(new Event('book-form-reset'));
   editing = book;
   draftId = undefined;
   el('form').reset();
@@ -405,7 +407,16 @@ el('form').onsubmit = event => {
     if (!confirmed.books.some(book => book.id === id && book.changeId === draftId)) throw Error('Dysk nie potwierdził wpisu. Ponów zapis.');
     showCatalog(confirmed);
     if (needsUpload) await cleanRevisions(current,confirmed);
+    const series = seriesActive, resumeCamera = repeatCamera;
+    const savedPlace = el('place').value, savedLocation = el('location').value, savedType = el('mediaType').value;
     openForm();
+    if (series) {
+      el('mediaType').value = savedType;
+      profileForm();
+      fillLocation(savedPlace,savedLocation);
+      startScan(true);
+      if (resumeCamera) el('cameraBtn').click();
+    }
     el('status').textContent = 'Zapisano na Dysku.';
     el('titleInput').focus();
   });

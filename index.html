@@ -3,12 +3,12 @@
 <title>Baza książek · wersja testowa</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f6f3eb;color:#28281f;font:1rem/1.5 system-ui}main{max-width:45rem;margin:auto;padding:clamp(1rem,5vw,3rem)}h1,h2{font-family:Georgia,serif}h1{font-size:clamp(2rem,7vw,3.8rem);margin:.3em 0}section{background:#fffcf6;padding:1.2rem;border:1px solid #d6cebe;border-radius:.9rem;margin:1rem 0}button,input{font:inherit;padding:.65rem .85rem;border-radius:.45rem;border:1px solid #897e69}button{background:#90472d;color:white;cursor:pointer}button:disabled{opacity:.55}label{display:block;margin:.5rem 0}input{display:block;width:100%;margin-top:.25rem}ul{padding:0;list-style:none}li{padding:.75rem 0;border-bottom:1px solid #dfdacd;overflow-wrap:anywhere}li small{display:block}button+button{margin:.4rem}summary{cursor:pointer}
-[hidden]{display:none!important}fieldset{border:0;padding:0;margin:0;min-width:0}textarea,select{display:block;width:100%;font:inherit;padding:.65rem;border:1px solid #897e69;border-radius:.45rem;background:white}textarea{resize:vertical}li summary{font-weight:600}li p{white-space:pre-wrap;margin:.35rem 0}#more{margin-top:1rem}#tree details{padding:.5rem 0;border-bottom:1px solid #dfdacd}#tree button{font-size:.875rem;padding:.3rem .6rem;margin:.2rem}#tree div{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem}#tree div span{margin-right:auto}#addPlace{margin:.75rem 0}</style><main><small>Wersja testowa</small><h1>Baza książek</h1>
+[hidden]{display:none!important}fieldset{border:0;padding:0;margin:0;min-width:0}textarea,select{display:block;width:100%;font:inherit;padding:.65rem;border:1px solid #897e69;border-radius:.45rem;background:white}textarea{resize:vertical}li summary{font-weight:600}li p{white-space:pre-wrap;margin:.35rem 0}#more{margin-top:1rem}#tree details{padding:.5rem 0;border-bottom:1px solid #dfdacd}#tree button{font-size:.875rem;padding:.3rem .6rem;margin:.2rem}#tree div{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem}#tree div span{margin-right:auto}#addPlace{margin:.75rem 0}dialog{width:min(94vw,34rem);max-height:90dvh;overflow:auto;border:1px solid #897e69;border-radius:1rem;background:#fffcf6;color:inherit}dialog::backdrop{background:#28281fa6}dialog video{display:block;width:100%;max-height:34vh;background:#222} .scan-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}.scan-actions button{margin:0}</style><main><small>Wersja testowa</small><h1>Baza książek</h1>
 <details id="settings"><summary>Ustawienia połączenia Google</summary><label>Identyfikator klienta Google OAuth<input id="client" placeholder="…apps.googleusercontent.com" autocomplete="off"></label></details>
 <p><button id="login">Połącz z Google</button> <button id="refresh" disabled>Odśwież listę</button></p><p id="status" role="status">Połącz się, aby otworzyć swój katalog testowy.</p>
 <section><details id="placesPanel"><summary><strong>Miejsca i lokalizacje</strong></summary><fieldset id="placeTools" disabled><button id="addPlace">Dodaj miejsce</button><div id="tree"></div></fieldset></details></section>
 <section><h2 id="heading">Dodaj pozycję</h2><form id="form"><fieldset id="editor">
-<label>Typ nośnika<select id="mediaType"></select></label>
+<div class="scan-actions" id="scanActions"><button type="button" id="singleScan">Skanuj ISBN</button><button type="button" id="seriesScan">Skanuj seryjnie</button></div><label>Typ nośnika<select id="mediaType"></select></label>
 <label><span id="titleLabel">Tytuł</span><input id="titleInput" required maxlength="500"></label>
 <label><span id="creatorLabel">Autor</span> <small>(każda osoba w osobnym wierszu)</small><textarea id="author" rows="2"></textarea></label>
 <label>Miejsce<select id="place"></select></label><label>Lokalizacja<select id="location"></select></label>
@@ -18,11 +18,17 @@
 <label>Rok wydania<input id="year" type="number" min="1" max="9999"></label>
 <div id="specific"></div>
 <label>Notatki<textarea id="notes" rows="3" maxlength="30000"></textarea></label></details>
-<p><button id="save" disabled>Zapisz na Dysku</button> <button type="button" id="cancel" hidden>Anuluj edycję</button></p></fieldset></form></section>
+<p><button id="save" disabled>Zapisz na Dysku</button> <button type="button" id="endSeries" hidden>Zakończ serię</button> <button type="button" id="cancel" hidden>Anuluj edycję</button></p></fieldset></form></section>
 <section><h2>Twoje książki</h2><label>Szukaj w katalogu<input type="search" id="search" placeholder="Tytuł, autor, ISBN lub miejsce"></label><label>Filtr lokalizacji<select id="filter"></select></label><p id="empty"></p><ul id="books"></ul></section><section><details><summary><strong>Kopie zapasowe i import CSV</strong></summary><fieldset id="backupTools" disabled>
 <p><button id="downloadCsv">Pobierz kopię CSV</button> <button id="driveBackup">Zapisz kopię na Dysku</button></p>
 <label>Import z urządzenia<input type="file" id="csvFile" accept=".csv,text/csv"></label>
 <button id="listBackups">Pokaż kopie z Dysku</button><label id="backupChoice" hidden>Kopia na Dysku<select id="backupSelect"></select></label>
 <button id="previewBackup" hidden>Sprawdź kopię</button><p role="status" id="preview"></p><button id="importCsv" hidden>Dodaj brakujące wpisy</button>
-</fieldset></details></section></main>
-<script src="https://accounts.google.com/gsi/client" async defer></script><script src="app.js?v=8" defer></script><script src="backup.js?v=7" defer></script></html>
+</fieldset></details></section><dialog id="scanDialog" aria-labelledby="scanHeading"><h2 id="scanHeading">Skanuj ISBN</h2>
+<video id="scanVideo" playsinline muted hidden></video><button id="cameraBtn">Włącz aparat</button>
+<label>Zdjęcie kodu<input type="file" id="barcodePhoto" accept="image/*"></label>
+<form id="findEdition"><label>ISBN<input id="scanCode" maxlength="32" autocomplete="off"></label><button>Szukaj wydania</button></form>
+<p id="scanMsg" role="status"></p><div id="editions"></div>
+<details id="bnHelp" hidden><summary>Dane z Biblioteki Narodowej</summary><p>Otwórz wynik BN, zapisz go jako plik JSON i wybierz poniżej.</p><a id="bnLink" target="_blank" rel="noopener noreferrer">Otwórz wynik BN</a><label>Wczytaj wynik BN<input type="file" id="bnFile" accept=".json,application/json"></label></details>
+<p><button id="manualScan">Wpisz ręcznie</button> <button id="closeScan">Zamknij</button></p></dialog></main>
+<script src="https://accounts.google.com/gsi/client" async defer></script><script src="app.js?v=9" defer></script><script src="backup.js?v=7" defer></script><script src="quick-entry.js?v=9" defer></script></html>

@@ -1,0 +1,174 @@
+'use strict';
+let seriesActive = false;
+let repeatCamera = false;
+function setSeries(active) {
+  seriesActive = active;
+  el('endSeries').hidden = !active;
+  el('save').textContent = active ? 'Zapisz i skanuj następną' : 'Zapisz na Dysku';
+}
+el('endSeries').onclick = () => setSeries(false);
+let cameraSession = 0;
+let stream, scanner, lookup;
+const scanDialog = el('scanDialog');
+function isbn13(value) {
+  let s = String(value).replace(/[\s-]/g,'').toUpperCase();
+  if (/^\d{9}[\dX]$/.test(s)) {
+    if ([...s].reduce((n,c,i)=>n+(c==='X'?10:Number(c))*(10-i),0)%11) return '';
+    s='978'+s.slice(0,9);
+  } else if (!/^97[89]\d{10}$/.test(s)) return '';
+  const sum=[...s.slice(0,12)].reduce((n,c,i)=>n+Number(c)*(i%2?3:1),0);
+  const normalized=s.slice(0,12)+(10-sum%10)%10;
+  return s.length===12 || normalized===s ? normalized : '';
+}
+function stopCamera() {
+  cameraSession++;
+  stream?.getTracks().forEach(t=>t.stop());
+  stream=null;
+  scanner?.close(); scanner=null;
+  el('scanVideo').srcObject=null; el('scanVideo').hidden=true;
+  el('cameraBtn').textContent='Włącz aparat';
+}
+function clearLookup() {
+  lookup?.abort();
+  lookup=null;
+  el('editions').replaceChildren();
+  el('bnHelp').hidden=true;
+}
+function startScan(series) {
+  stopCamera(); clearLookup();
+  setSeries(series);
+  repeatCamera=false;
+  el('scanHeading').textContent=series?'Skanuj seryjnie':'Skanuj ISBN';
+  el('scanCode').value=editing ? el('isbn').value : '';
+  el('scanMsg').textContent=series?'Po zapisaniu pozycji możesz zeskanować następną.':'';
+  el('barcodePhoto').value=el('bnFile').value='';
+  scanDialog.showModal();
+  el('scanCode').focus();
+}
+function dismissScan() {
+  stopCamera(); clearLookup();
+  scanDialog.close();
+}
+function finishScan() { setSeries(false); dismissScan(); }
+el('singleScan').onclick=()=>startScan(false);
+el('seriesScan').onclick=()=>startScan(true);
+el('closeScan').onclick=finishScan;
+scanDialog.oncancel=e=>{e.preventDefault();finishScan();};
+document.addEventListener('book-form-reset',()=>{setSeries(false); if(scanDialog.open) dismissScan();});
+window.addEventListener('pagehide',stopCamera);
+function useEdition(code,book={}) {
+  dismissScan();
+  if (code) el('isbn').value=code;
+  for (const [id,value] of Object.entries(book)) {
+    if (value && !el(id).value.trim()) el(id).value=value;
+  }
+  draftId=undefined;
+  el('more').open=true;
+  el('status').textContent='Sprawdź dane i zatwierdź przyciskiem „Zapisz na Dysku”.';
+  el('titleInput').focus();
+}
+el('manualScan').onclick=()=>useEdition(isbn13(el('scanCode').value));
+function proposal(source,code,book) {
+  if (!book?.titleInput) return;
+  const button=action(source+' · '+[book.titleInput,book.author,book.year].filter(Boolean).join(' — '),()=>useEdition(code,book));
+  el('editions').append(button);
+}
+function fromBN(data,code) {
+  for (const b of data.bibs || []) {
+    if (b.deleted) continue;
+    const marc=(b.marc?.fields || []).flatMap(f=>Object.entries(f));
+    const values=(tags,keys)=>marc.filter(([tag])=>tags.includes(tag)).flatMap(([,f])=>
+      (f.subfields || []).flatMap(sub=>Object.entries(sub).filter(([k])=>keys.includes(k)).map(([,v])=>v)));
+    const codes=[b.isbnIssn,...values(['020'],['a'])];
+    if (!codes.some(raw=>String(raw).split(/[;,()]/).some(s=>isbn13(s)===code))) continue;
+    const authors=values(['100','110'],['a']).map(s=>s.replace(/[,; ]+$/,'').split(', ').reverse().join(' '));
+    return {titleInput:values(['245'],['a','b','n','p']).join(' ').replace(/[ /:;]+$/,'') || b.title,author:authors.join('\n'),
+      year:String(b.publicationYear || '').match(/\d{4}/)?.[0],category:values(['655','650'],['a'])[0],
+      'media-publisher':values(['260','264'],['b'])[0] || b.publisher};
+  }
+}
+async function findEdition(code) {
+  stopCamera(); clearLookup();
+  if (!code) { el('scanMsg').textContent='Sprawdź numer ISBN i jego cyfrę kontrolną.';return; }
+  el('scanCode').value=code;
+  el('scanMsg').textContent='Szukam wydania…';
+  const bn='https://data.bn.org.pl/api/bibs.json?isbnIssn='+code+'&limit=5';
+  el('bnLink').href=bn; el('bnHelp').hidden=false;
+  const controller=new AbortController();lookup=controller;
+  async function get(url) {
+    const response=await fetch(url,{signal:controller.signal,credentials:'omit'});
+    if (!response.ok) throw Error();
+    return response.json();
+  }
+  const sources=[
+    ['Biblioteka Narodowa',async()=>fromBN(await get(bn),code)],
+    ['Open Library',async()=>{
+      const key='ISBN:'+code;
+      const b=(await get('https://openlibrary.org/api/books?format=json&jscmd=data&bibkeys='+key))[key];
+      if (b) return {titleInput:b.title,author:b.authors?.map(a=>a.name).join('\n'),year:b.publish_date?.match(/\d{4}/)?.[0],
+        category:b.subjects?.[0]?.name,'media-publisher':b.publishers?.[0]?.name};
+    }],
+    ['Google Books',async()=>{
+      const data=await get('https://www.googleapis.com/books/v1/volumes?q=isbn:'+code);
+      const b=data.items?.map(i=>i.volumeInfo).find(v=>v?.industryIdentifiers?.some(i=>isbn13(i.identifier)===code));
+      if (b) return {titleInput:b.title,author:b.authors?.join('\n'),year:b.publishedDate?.match(/\d{4}/)?.[0],category:b.categories?.[0],'media-publisher':b.publisher};
+    }]
+  ];
+  el('editions').append(action('Użyj samego ISBN',()=>useEdition(code)));
+  const timeout=setTimeout(()=>controller.abort(),9000);
+  await Promise.allSettled(sources.map(async ([name,load])=>{
+    const book=await load();
+    if (lookup===controller) proposal(name,code,book);
+  }));
+  clearTimeout(timeout);
+  if (lookup===controller) el('scanMsg').textContent=el('editions').children.length>1?'Wybierz wydanie do sprawdzenia.':'Brak dostępnego opisu. Możesz użyć samego ISBN lub wczytać wynik BN.';
+}
+el('findEdition').onsubmit=e=>{e.preventDefault();findEdition(isbn13(el('scanCode').value));};
+el('scanCode').oninput=()=>{clearLookup();el('scanMsg').textContent='';};
+el('bnFile').onchange=async()=>{
+  const code=isbn13(el('scanCode').value),file=el('bnFile').files[0];
+  if (!file || !code) return;
+  try {
+    const book=fromBN(JSON.parse(await file.text()),code);
+    if (!book) throw Error();
+    if (scanDialog.open && code===isbn13(el('scanCode').value)) proposal('Biblioteka Narodowa',code,book);
+  } catch {el('scanMsg').textContent='Plik nie zawiera opisu dla tego ISBN.';}
+};
+el('cameraBtn').onclick=async()=>{
+  if (stream || !el('scanVideo').hidden) {stopCamera();return;}
+  stopCamera();
+  const session=cameraSession,video=el('scanVideo');
+  video.hidden=false;el('cameraBtn').textContent='Zatrzymaj aparat';
+  try {
+    const media=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
+    if (session!==cameraSession) {media.getTracks().forEach(t=>t.stop());return;}
+    stream=media;video.srcObject=media;await video.play();
+    const {createIsbnScanner}=await import('./isbn-scanner.js');
+    if (session!==cameraSession) return;
+    scanner=createIsbnScanner();
+    el('scanMsg').textContent='Pokaż cały kod z jasnym marginesem po obu stronach.';
+    while (session===cameraSession) {
+      const code=isbn13(await scanner.read(video));
+      if (session!==cameraSession) break;
+      if (code) {repeatCamera=seriesActive;findEdition(code);break;}
+      await new Promise(resolve=>setTimeout(resolve,130));
+    }
+  } catch {if (session===cameraSession) {stopCamera();el('scanMsg').textContent='Nie udało się uruchomić skanera. Sprawdź zgodę na aparat, wybierz zdjęcie lub wpisz ISBN.';}}
+};
+el('barcodePhoto').onchange=async()=>{
+  const file=el('barcodePhoto').files[0];if (!file) return;
+  stopCamera();
+  const session=cameraSession;
+  let bitmap,decoder;
+  try {
+    bitmap=await createImageBitmap(file);
+    const {createIsbnScanner}=await import('./isbn-scanner.js');
+    if(session!==cameraSession) return;
+    decoder=createIsbnScanner();
+    const code=isbn13(await decoder.read(bitmap));
+    if(session!==cameraSession) return;
+    if (code) findEdition(code);
+    else el('scanMsg').textContent='Nie odczytano kodu. Wybierz ostrzejsze zdjęcie lub wpisz ISBN.';
+  } catch {if(session===cameraSession) el('scanMsg').textContent='Nie udało się odczytać zdjęcia. Wpisz ISBN.';}
+  finally {bitmap?.close();decoder?.close();el('barcodePhoto').value='';}
+};
