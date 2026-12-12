@@ -9,9 +9,17 @@
 #otherEdition button,#editions button{width:100%;margin:.4rem 0 0;overflow-wrap:anywhere}
 #otherResults button{text-align:left;background:white;color:inherit}
 #otherResults small{display:block;color:#625843;margin-top:.25rem}
-</style><link rel="stylesheet" href="covers.css?v=13"><main><small>Wersja testowa</small><h1>Baza książek</h1>
+</style><link rel="stylesheet" href="covers.css?v=14"><main><small>Wersja testowa</small><h1>Baza książek</h1>
 <details id="settings"><summary>Ustawienia połączenia Google</summary><label>Identyfikator klienta Google OAuth<input id="client" placeholder="…apps.googleusercontent.com" autocomplete="off"></label></details>
 <p><button id="login">Połącz z Google</button> <button id="refresh" disabled>Odśwież listę</button></p><p id="status" role="status">Połącz się, aby otworzyć swój katalog testowy.</p>
+<div id="coverAccess" hidden>
+<p id="coverPermission" hidden>Aby zapisywać okładki w widocznym folderze, połącz się ponownie i zezwól na dostęp do plików używanych przez aplikację.</p>
+<div id="legacyCovers" hidden>
+<p>Starsze okładki możesz skopiować do folderu „Baza książek / Okładki”. Katalog będzie używać nowych kopii. Ukryte oryginały pozostaną na Dysku.</p>
+<button type="button" id="copyCovers">Skopiuj wcześniejsze okładki</button>
+</div>
+<a id="folderLink" hidden target="_blank" rel="noopener noreferrer">Otwórz folder okładek na Dysku Google</a>
+</div>
 <section><details id="placesPanel"><summary><strong>Miejsca i lokalizacje</strong></summary><fieldset id="placeTools" disabled><button id="addPlace">Dodaj miejsce</button><div id="tree"></div></fieldset></details></section>
 <section><h2 id="heading">Dodaj pozycję</h2><form id="form"><fieldset id="editor">
 <div class="scan-actions" id="scanActions"><button type="button" id="singleScan">Skanuj ISBN</button><button type="button" id="seriesScan">Skanuj seryjnie</button></div><label>Typ nośnika<select id="mediaType"></select></label>
@@ -63,4 +71,4 @@
 </details>
 <details id="bnHelp" hidden><summary>Dane z Biblioteki Narodowej</summary><p>Otwórz wynik BN, zapisz go jako plik JSON i wybierz poniżej.</p><a id="bnLink" target="_blank" rel="noopener noreferrer">Otwórz wynik BN</a><label>Wczytaj wynik BN<input type="file" id="bnFile" accept=".json,application/json"></label></details>
 <p><button id="manualScan">Wpisz ręcznie</button> <button id="closeScan">Zamknij</button></p></dialog></main>
-<script src="https://accounts.google.com/gsi/client" async defer></script><script src="covers.js?v=13" defer></script><script src="app.js?v=13" defer></script><script src="backup.js?v=7" defer></script><script src="bn-config.js?v=10" defer></script><script src="quick-entry.js?v=13" defer></script></html>
+<script src="https://accounts.google.com/gsi/client" async defer></script><script src="covers.js?v=14" defer></script><script src="app.js?v=14" defer></script><script src="backup.js?v=7" defer></script><script src="bn-config.js?v=10" defer></script><script src="quick-entry.js?v=14" defer></script></html>

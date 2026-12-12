@@ -3,19 +3,23 @@ const el = id => document.getElementById(id);
 const base = 'https://www.googleapis.com/drive/v3/files';
 const upload = 'https://www.googleapis.com/upload/drive/v3/files';
 const filename = 'baza-ksiazek-test-v1.json';
-const scope = 'https://www.googleapis.com/auth/drive.appdata';
+const catalogScope = 'https://www.googleapis.com/auth/drive.appdata';
+const fileScope = 'https://www.googleapis.com/auth/drive.file';
+const scope = catalogScope+' '+fileScope;
+let canWriteCovers=false;
 let token = '';
 let busy = false;
 let draftId;
 el('client').value = localStorage.getItem('test-client-id') || '590992447770-stslv1290o1e35eumq2rogql3199sjol.apps.googleusercontent.com';
 el('settings').open = !el('client').value;
-document.querySelector('main > small').textContent = 'Wersja testowa 13';
+document.querySelector('main > small').textContent = 'Wersja testowa 14';
 
 function controls() {
   el('save').disabled = el('refresh').disabled = !token || busy;
   el('login').disabled = el('client').disabled = busy;
   el('editor').disabled = busy;
   el('backupTools').disabled = busy || !token;
+  el('copyCovers').disabled = busy || !token || !canWriteCovers;
   el('placeTools').disabled = busy || !token;
 }
 
@@ -327,6 +331,7 @@ function render(books) {
     covers.show(summary,book);
     summary.append(book.title,author);
     card.append(summary);
+    covers.addLink(card,book);
     const type = book.mediaType || 'Książka';
     const values = [['Miejsce',place],['Lokalizacja',location],['Typ nośnika',type],['ISBN',book.isbn],['Rok wydania',book.year],['Kategoria',book.category],
       ...profiles[type].fields.map(k => [fields[k].label,book.mediaDetails?.[k]]),['Notatki',book.notes]];
@@ -366,6 +371,7 @@ el('login').onclick = () => task(async () => {
   token = '';
   revisionCache.clear();
   cachedFileId = undefined;
+  canWriteCovers=false;
   covers.logout();
   resetBackups();
   openForm();
@@ -374,7 +380,13 @@ el('login').onclick = () => task(async () => {
   draftId = undefined;
   token = await new Promise((resolve, reject) => {
     google.accounts.oauth2.initTokenClient({client_id:client,scope,
-      callback:r => r.access_token ? resolve(r.access_token) : reject(Error('Google nie przyznał dostępu.')),
+      callback:r => {
+        const scopes=(r.scope || '').split(/\s+/);
+        if (!r.access_token || !scopes.includes(catalogScope))
+          return reject(Error('Aby otworzyć katalog, zezwól na dostęp do danych aplikacji na Dysku Google.'));
+        canWriteCovers=scopes.includes(fileScope);
+        resolve(r.access_token);
+      },
       error_callback:() => reject(Error('Logowanie przerwane.'))
     }).requestAccessToken({prompt:'select_account'});
   });
@@ -473,6 +485,7 @@ function fillLocation(place,location) {
 el('place').onchange = () => fillLocation(el('place').value,'');
 function showCatalog(data) {
   catalog = data;
+  covers.updatePanel(data.books);
   nodeMap = new Map(data.nodes.filter(n => !n.deleted).map(n => [n.id,n]));
   fillLocation(el('place').value,el('location').value);
   const oldFilter = el('filter').value;
