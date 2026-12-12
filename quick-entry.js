@@ -27,6 +27,8 @@ function stopCamera() {
   scanner?.close(); scanner=null;
   el('scanVideo').srcObject=null; el('scanVideo').hidden=true;
   el('cameraBtn').textContent='Włącz aparat';
+  el('lensRow').hidden = el('torch').hidden = true;
+  el('torch').setAttribute('aria-pressed','false');
 }
 function clearLookup() {
   lookup?.abort();
@@ -43,7 +45,7 @@ function startScan(series) {
   el('scanMsg').textContent=series?'Po zapisaniu pozycji możesz zeskanować następną.':'';
   el('barcodePhoto').value=el('bnFile').value='';
   scanDialog.showModal();
-  el('scanCode').focus();
+  el('cameraBtn').focus();
 }
 function dismissScan() {
   stopCamera(); clearLookup();
@@ -139,26 +141,105 @@ el('bnFile').onchange=async()=>{
     if (scanDialog.open && code===isbn13(el('scanCode').value)) proposal('Biblioteka Narodowa',code,book);
   } catch {el('scanMsg').textContent='Plik nie zawiera opisu dla tego ISBN.';}
 };
-el('cameraBtn').onclick=async()=>{
-  if (stream || !el('scanVideo').hidden) {stopCamera();return;}
-  stopCamera();
-  const session=cameraSession,video=el('scanVideo');
-  video.hidden=false;el('cameraBtn').textContent='Zatrzymaj aparat';
+function acceptBarcode(session, raw) {
+  const code = isbn13(raw);
+  if (!code || session !== cameraSession) return;
+  repeatCamera = seriesActive;
+  findEdition(code);
+}
+
+// The system detector may be unavailable or slow to initialize. Let ZXing
+// continue sampling frames independently while it loads.
+async function nativeScan(video, session) {
+  if (!window.BarcodeDetector) return;
   try {
-    const media=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
-    if (session!==cameraSession) {media.getTracks().forEach(t=>t.stop());return;}
-    stream=media;video.srcObject=media;await video.play();
-    const {createIsbnScanner}=await import('./isbn-scanner.js');
-    if (session!==cameraSession) return;
-    scanner=createIsbnScanner();
-    el('scanMsg').textContent='Pokaż cały kod z jasnym marginesem po obu stronach.';
-    while (session===cameraSession) {
-      const code=isbn13(await scanner.read(video));
-      if (session!==cameraSession) break;
-      if (code) {repeatCamera=seriesActive;findEdition(code);break;}
-      await new Promise(resolve=>setTimeout(resolve,130));
+    const detector = new BarcodeDetector({formats:['ean_13']});
+    while (session === cameraSession) {
+      if (video.readyState >= 2) {
+        const results = await detector.detect(video);
+        for (const result of results) acceptBarcode(session,result.rawValue);
+      }
+      await new Promise(resolve => setTimeout(resolve,150));
     }
-  } catch {if (session===cameraSession) {stopCamera();el('scanMsg').textContent='Nie udało się uruchomić skanera. Sprawdź zgodę na aparat, wybierz zdjęcie lub wpisz ISBN.';}}
+  } catch {
+    // The browser may expose BarcodeDetector without EAN-13 support.
+  }
+}
+
+async function startCamera(selected = '') {
+  stopCamera();
+  clearLookup();
+  const session = cameraSession;
+  const video = el('scanVideo');
+  video.hidden = false;
+  el('cameraBtn').textContent = 'Zatrzymaj aparat';
+  el('scanMsg').textContent = 'Uruchamiam aparat…';
+  try {
+    const {rearCamera} = await import('./camera.js');
+    if (session !== cameraSession) return;
+    const camera = await rearCamera(selected);
+    if (session !== cameraSession) {
+      camera.stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    stream = camera.stream;
+    el('lens').replaceChildren(...camera.devices.map((d,i) => new Option(d.label || 'Aparat '+(i+1),d.deviceId)));
+    el('lens').value = camera.deviceId;
+    el('lensRow').hidden = camera.devices.length < 2;
+    const track = stream.getVideoTracks()[0];
+    el('torch').hidden = !track.getCapabilities?.()?.torch;
+    video.srcObject = stream;
+    await video.play();
+    if (session !== cameraSession) return;
+    el('scanMsg').textContent = 'Ustaw cały kod pośrodku obrazu. Zostaw jasne marginesy po obu stronach.';
+    nativeScan(video,session);
+    const {createIsbnScanner} = await import('./isbn-scanner.js');
+    if (session !== cameraSession) return;
+    scanner = createIsbnScanner();
+    let frame = 0, lastTime = -1;
+    const started = performance.now();
+    let hintShown = false;
+    while (session === cameraSession) {
+      if (video.readyState >= 2 && video.currentTime !== lastTime) {
+        lastTime = video.currentTime;
+        const code = await scanner.read(video,frame++ % 3 === 0);
+        if (session !== cameraSession) return;
+        acceptBarcode(session,code);
+        if (session !== cameraSession) return;
+      }
+      if (!hintShown && performance.now()-started > 4500) {
+        hintShown = true;
+        el('scanMsg').textContent = 'Odsuń telefon, aż kreski będą ostre. Unikaj odblasków.' +
+          (el('lensRow').hidden ? '' : ' Możesz też zmienić obiektyw.');
+      }
+      await new Promise(resolve => setTimeout(resolve,90));
+    }
+  } catch (error) {
+    if (session !== cameraSession) return;
+    stopCamera();
+    el('scanMsg').textContent = error.name === 'NotAllowedError'
+      ? 'Zezwól tej stronie na dostęp do aparatu w ustawieniach przeglądarki.'
+      : 'Skaner przerwał pracę. Włącz aparat ponownie lub wybierz zdjęcie kodu.';
+  }
+}
+el('cameraBtn').onclick = () => {
+  if (el('scanVideo').hidden) startCamera();
+  else {
+    stopCamera();
+    el('scanMsg').textContent = '';
+  }
+};
+el('lens').onchange = () => startCamera(el('lens').value);
+el('torch').onclick = async () => {
+  const track = stream?.getVideoTracks()[0];
+  if (!track) return;
+  const enabled = el('torch').getAttribute('aria-pressed') !== 'true';
+  try {
+    await track.applyConstraints({advanced:[{torch:enabled}]});
+    if (stream?.getVideoTracks()[0] === track) el('torch').setAttribute('aria-pressed',String(enabled));
+  } catch {
+    if (stream?.getVideoTracks()[0] === track) el('torch').hidden = true;
+  }
 };
 el('barcodePhoto').onchange=async()=>{
   const file=el('barcodePhoto').files[0];if (!file) return;
