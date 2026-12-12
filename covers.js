@@ -140,12 +140,13 @@ const covers = (() => {
     }
   }
   function addLink(card,book) {
-    if (!driveId.test(book.cover)) return;
+    const google=googlePage(book.cover);
+    if (!google && !driveId.test(book.cover)) return;
     const link=document.createElement('a');
-    link.href=book.cover;
+    link.href=google || book.cover;
     link.target='_blank';
     link.rel='noopener noreferrer';
-    link.textContent='Otwórz okładkę na Dysku Google';
+    link.textContent=google ? 'Google Books' : 'Otwórz okładkę na Dysku Google';
     const line=document.createElement('p');
     line.append(link);
     card.append(line);
@@ -184,6 +185,7 @@ const covers = (() => {
       scale=next;
       paint();
     }
+    image.referrerPolicy='no-referrer';
     image.onload=fit;
     new ResizeObserver(fit).observe(stage);
     el('closeCover').onclick=()=>dialog.close();
@@ -241,7 +243,7 @@ const covers = (() => {
     };
     return (img,title)=>{
       if (!img.naturalWidth || dialog.open) return;
-      img.focus({preventScroll:true});
+      (img.closest("button") || img).focus({preventScroll:true});
       image.alt='Okładka – '+title;
       image.src=img.src;
       dialog.showModal();
@@ -269,7 +271,8 @@ const covers = (() => {
   }
   function show(container,book) {
     const id=privateId.exec(book?.cover)?.[1] || driveId.exec(book?.cover)?.[1];
-    if (!id && !book?.thumbnail) return;
+    const google=googlePage(book?.cover);
+    if (!id && !google && !book?.thumbnail) return;
     const img=document.createElement('img');
     img.className='bookCover';
     img.alt='Okładka';
@@ -280,19 +283,136 @@ const covers = (() => {
       observer.observe(img);
     } else {
       img.loading='lazy';
-      img.src='data:image/jpeg;base64,'+book.thumbnail;
+      img.referrerPolicy='no-referrer';
+      if (google) {
+        img.alt='Google Books';
+        img.onerror=()=>{img.alt='Brak podglądu Google Books';};
+      }
+      img.src=google ? book.cover : 'data:image/jpeg;base64,'+book.thumbnail;
     }
   }
   // Only keep the last ISBN lookup. A scan can start it while the user
   // checks the edition. No Drive credentials are sent to the cover service.
   let lookup, candidate, pending=false, debounce;
-  async function fetchCover(code,signal) {
+  function isbnNumbers(code) {
     const numbers=[code];
     if (code.startsWith('978')) {
       const stem=code.slice(3,12);
       const check=(11-[...stem].reduce((n,d,i)=>n+Number(d)*(10-i),0)%11)%11;
       numbers.push(stem+(check===10?'X':check));
     }
+    return numbers;
+  }
+  function googlePage(src) {
+    if (typeof src!=='string' || !src.startsWith('https://books.google.com/books')) return '';
+    const url=new URL(src);
+    const id=url.searchParams.get('id') || '';
+    if (!['/books','/books/content'].includes(url.pathname) ||
+        url.searchParams.get('img')!=='1' || !/^[\w-]{1,60}$/.test(id)) return '';
+    return 'https://books.google.com/books?id='+id+'&source=gbs_ViewAPI';
+  }
+  // Dynamic Links uses JSONP. Isolate that script from the catalogue and OAuth
+  // token in a sandbox without same-origin access. Only accept the requested ISBN.
+  function googleCover(code,signal) {
+    const keys=isbnNumbers(code).map(n=>'ISBN:'+n);
+    const params=new URLSearchParams({bibkeys:keys.join(','),jscmd:'viewapi',callback:'bookInfo'});
+    return new Promise(resolve=>{
+      const frame=document.createElement('iframe');
+      frame.hidden=true;
+      frame.setAttribute('sandbox','allow-scripts');
+      frame.referrerPolicy='no-referrer';
+      const timeout=setTimeout(cancel,5500);
+      let img;
+      function finish(value) {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort',cancel);
+        window.removeEventListener('message',receive);
+        frame.remove();
+        if (img) img.onload=img.onerror=null;
+        resolve(value);
+      }
+      function cancel() { finish(undefined); }
+      function receive(event) {
+        if (event.source!==frame.contentWindow || event.origin!=='null') return;
+        window.removeEventListener('message',receive);
+        const data=event.data;
+        if (!data || typeof data!=='object') return cancel();
+        const match=keys.map(k=>data[k]).find(row=>row && keys.includes(row.bib_key) && googlePage(row.thumbnail_url));
+        if (!match) return finish(null);
+        img=new Image();
+        img.referrerPolicy='no-referrer';
+        img.onerror=cancel;
+        img.onload=()=>{
+          const {naturalWidth:w,naturalHeight:h}=img;
+          finish(w>=35 && h>=45 ? {name:'Google Books',url:img.src,w,h} : null);
+        };
+        img.src=match.thumbnail_url;
+      }
+      window.addEventListener('message',receive);
+      signal.addEventListener('abort',cancel,{once:true});
+      frame.srcdoc='<meta name="referrer" content="no-referrer">'+
+        '<script>function bookInfo(data){parent.postMessage(data,"*")}</script>'+
+        '<script src="https://books.google.com/books?'+params+'" onerror="bookInfo(null)"></script>';
+      document.body.append(frame);
+    });
+  }
+  const choiceUrls=[];
+  function link(label,url) {
+    const a=document.createElement('a');
+    a.textContent=label;
+    a.href=url;
+    a.target='_blank';
+    a.rel='noopener noreferrer';
+    return a;
+  }
+  function showChoices(code,results) {
+    const options=results.filter(Boolean).sort((a,b)=>b.w*b.h-a.w*a.h);
+    const incomplete=results.includes(undefined);
+    const info=el('onlineInfo');
+    const list=el('onlinePreview');
+    const lookupButton=el('coverLookup');
+    if (!options.length) {
+      lookup=null;
+      info.textContent=(incomplete ? 'Nie udało się sprawdzić wszystkich źródeł.' : 'Brak okładki dla tego ISBN.')+
+        ' Możesz zrobić zdjęcie, wybrać plik lub zapisać bez okładki.';
+      lookupButton.textContent='Spróbuj ponownie';
+      return;
+    }
+    lookupButton.textContent='Pomiń okładkę';
+    function choose(option) {
+      changed();
+      candidate={code,...option};
+      source=option.url;
+      [...list.children].forEach((button,i)=>button.setAttribute('aria-pressed',String(options[i]===option)));
+      info.textContent=(option.jpeg ? 'Okładka z Open Library trafi na Twój Dysk.' :
+        'Google Books · Zapiszemy tylko link. Podgląd wymaga internetu.')+
+        (incomplete ? ' Drugie źródło jest niedostępne.' : '');
+      const actions=el('onlineActions');
+      const big=action('Powiększ',()=>openViewer(list.querySelector('[aria-pressed=true] img'),el('titleInput').value || code));
+      actions.replaceChildren(big,link(option.name,option.jpeg?'https://openlibrary.org/isbn/'+code:googlePage(option.url)));
+    }
+    for (const option of options) {
+      if (option.jpeg) {
+        option.url=URL.createObjectURL(option.jpeg);
+        choiceUrls.push(option.url);
+      }
+      const button=action('',()=>{ if (button.getAttribute('aria-pressed')!=='true') choose(option); });
+      const img=document.createElement('img');
+      img.alt='Okładka z '+option.name;
+      img.className='bookCover';
+      img.referrerPolicy='no-referrer';
+      img.src=option.url;
+      const label=document.createElement('span');
+      label.textContent=option.name;
+      const size=document.createElement('small');
+      size.textContent=option.w+' × '+option.h+' px';
+      button.append(img,label,size);
+      list.append(button);
+    }
+    choose(options[0]);
+  }
+  async function fetchCover(code,signal) {
+    const numbers=isbnNumbers(code);
     for (const number of numbers) {
       const response=await fetch('https://covers.openlibrary.org/b/isbn/'+number+'-L.jpg?default=false',{
         signal,credentials:'omit',referrerPolicy:'no-referrer'
@@ -316,7 +436,7 @@ const covers = (() => {
         ctx.drawImage(bitmap,(900-w)/2,(1200-h)/2,w,h);
         const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.87));
         if (!jpeg) throw Error();
-        return jpeg;
+        return {name:'Open Library',jpeg,w:bitmap.width,h:bitmap.height};
       } finally { bitmap.close(); }
     }
     return null;
@@ -327,7 +447,8 @@ const covers = (() => {
     lookup?.controller.abort();
     const controller=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),9000);
-    const result=fetchCover(code,controller.signal).catch(()=>undefined).finally(()=>clearTimeout(timeout));
+    const result=Promise.all([fetchCover,googleCover].map(fn=>
+      fn(code,controller.signal).catch(()=>undefined))).finally(()=>clearTimeout(timeout));
     lookup={code,controller,result};
     return result;
   }
@@ -340,6 +461,8 @@ const covers = (() => {
     el('coverLookup').textContent='Pobierz okładkę po ISBN';
     el('onlineInfo').textContent='';
     el('onlinePreview').replaceChildren();
+    el('onlineActions').replaceChildren();
+    for (const url of choiceUrls.splice(0)) URL.revokeObjectURL(url);
   }
   function isbnChanged(delay=0) {
     syncButton();
@@ -354,33 +477,23 @@ const covers = (() => {
     const current=generation;
     pending=true;
     el('coverLookup').textContent='Pomiń pobieranie';
-    el('onlineInfo').textContent='Szukam okładki w Open Library…';
+    el('onlineInfo').textContent='Szukam okładek w Open Library i Google Books…';
     debounce=setTimeout(async()=>{
-      const jpeg=await prepare(code);
+      const results=await prepare(code);
       if (current!==generation || !pending || code!==isbn13(el('isbn').value)) return;
       pending=false;
-      el('coverLookup').textContent='Spróbuj ponownie';
-      if (!jpeg) {
-        lookup=null;
-        el('onlineInfo').textContent=(jpeg===null ? 'Brak okładki w Open Library.' : 'Nie udało się pobrać okładki.')+
-          ' Możesz zrobić zdjęcie, wybrać plik lub zapisać bez okładki.';
-        return;
-      }
-      changed();
-      candidate={code,jpeg};
-      source=URL.createObjectURL(jpeg);
-      const img=document.createElement('img');
-      img.className='bookCover';
-      img.src=source;
-      img.alt='Okładka z Open Library';
-      enableViewer(img,el('titleInput').value || code);
-      el('onlinePreview').replaceChildren(img);
-      el('onlineInfo').textContent='Open Library · ISBN '+code+'. Sprawdź okładkę przed zapisem.';
-      el('coverLookup').textContent='Pomiń tę okładkę';
+      showChoices(code,results || [undefined]);
     },delay);
   }
   function syncButton() {
-    el('coverLookup').hidden=el('isbnRow').hidden || !el('isbn').value || !isbn13(el('isbn').value) ||
+    const code=isbn13(el('isbn').value);
+    const links=el('catalogLinks');
+    links.hidden=el('isbnRow').hidden || !code;
+    links.replaceChildren();
+    if (!links.hidden) links.append('Sprawdź ISBN '+code+' w serwisach ',
+      link('W.bibliotece.pl','https://w.bibliotece.pl/search/?q='+code),' · ',
+      link('Lubimyczytać.pl','https://lubimyczytac.pl/szukaj/ksiazki?phrase='+code));
+    el('coverLookup').hidden=links.hidden ||
       !!(original?.cover || original?.thumbnail || removed || (source && !candidate));
   }
   function changed() {
@@ -389,12 +502,12 @@ const covers = (() => {
   }
   function reset(book) {
     generation++;
+    if (source?.startsWith("blob:") && !candidate) URL.revokeObjectURL(source);
     stopLookup();
     changed();
     original=book;
     removed=false;
     editor?.reset();
-    if (source) URL.revokeObjectURL(source);
     source=null;
     syncButton();
     clear(el('oldCover'));
@@ -458,6 +571,11 @@ const covers = (() => {
     if (!removed && !source) return;
     if (source && !uploaded) {
       if (candidate && candidate.code!==isbn13(book.isbn)) throw Error('Sprawdź numer ISBN okładki.');
+      if (candidate && !candidate.jpeg) {
+        book.cover=candidate.url;
+        book.thumbnail='';
+        return;
+      }
       if (!candidate && !editor) throw Error('Poczekaj na podgląd okładki lub cofnij zmianę.');
       const jpeg=candidate?.jpeg || await editor.jpeg();
       uploaded=await saveImage(await coverFolder(),book,jpeg);

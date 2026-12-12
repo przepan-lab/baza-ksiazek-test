@@ -94,3 +94,12 @@ html:has(#coverViewer[open]){overflow:hidden}
 #onlinePreview .bookCover{display:block;width:min(9rem,50%);margin:.65rem auto}
 #coverBox #coverLookup{width:100%;margin-bottom:.25rem}
 #onlineInfo:empty{display:none}
+#onlinePreview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(7rem,100%),1fr));gap:.5rem}
+#coverBox #onlinePreview button{border:2px solid #d6cebe;padding:.45rem;min-width:0;font-size:.9rem}
+#coverBox #onlinePreview button[aria-pressed=true]{border-color:#90472d;background:#fff2e8}
+#onlinePreview [aria-pressed=true] span::before{content:'✓ '}
+#onlinePreview button .bookCover{width:min(100%,8.5rem);display:block;margin:0 auto .5rem}
+#coverBox #onlinePreview small{margin:0;color:#575246}
+#onlineActions:not(:empty){display:flex;align-items:center;justify-content:center;gap:1rem;margin-top:.5rem}
+#catalogLinks{font-size:.87rem;margin-top:.65rem}
+#coverBox a{color:#78351e}
