@@ -82,9 +82,9 @@ function fromBN(data,code) {
     const codes=[b.isbnIssn,...values(['020'],['a'])];
     if (!codes.some(raw=>String(raw).split(/[;,()]/).some(s=>isbn13(s)===code))) continue;
     const authors=values(['100','110'],['a']).map(s=>s.replace(/[,; ]+$/,'').split(', ').reverse().join(' '));
-    return {titleInput:values(['245'],['a','b','n','p']).join(' ').replace(/[ /:;]+$/,'') || b.title,author:authors.join('\n'),
+    return {titleInput:values(['245'],['a','b','n','p']).join(' ').replace(/ +:/g,':').replace(/[ /:;]+$/,'') || b.title,author:authors.join('\n'),
       year:String(b.publicationYear || '').match(/\d{4}/)?.[0],category:values(['655','650'],['a'])[0],
-      'media-publisher':values(['260','264'],['b'])[0] || b.publisher};
+      'media-publisher':(values(['260','264'],['b'])[0] || b.publisher || '').replace(/[ ,;]+$/,'')};
   }
 }
 async function findEdition(code) {
@@ -93,15 +93,15 @@ async function findEdition(code) {
   el('scanCode').value=code;
   el('scanMsg').textContent='Szukam wydania…';
   const bn='https://data.bn.org.pl/api/bibs.json?isbnIssn='+code+'&limit=5';
-  el('bnLink').href=bn; el('bnHelp').hidden=false;
+  el('bnLink').href=bn;
   const controller=new AbortController();lookup=controller;
   async function get(url) {
-    const response=await fetch(url,{signal:controller.signal,credentials:'omit'});
+    const response=await fetch(url,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});
     if (!response.ok) throw Error();
     return response.json();
   }
   const sources=[
-    ['Biblioteka Narodowa',async()=>fromBN(await get(bn),code)],
+    ['Biblioteka Narodowa',async()=>fromBN(await get(bnProxyUrl ? bnProxyUrl + '/isbn?isbn=' + code : bn),code)],
     ['Open Library',async()=>{
       const key='ISBN:'+code;
       const b=(await get('https://openlibrary.org/api/books?format=json&jscmd=data&bibkeys='+key))[key];
@@ -117,7 +117,12 @@ async function findEdition(code) {
   el('editions').append(action('Użyj samego ISBN',()=>useEdition(code)));
   const timeout=setTimeout(()=>controller.abort(),9000);
   await Promise.allSettled(sources.map(async ([name,load])=>{
-    const book=await load();
+    let book;
+    try {
+      book=await load();
+    } finally {
+      if (lookup===controller && name==='Biblioteka Narodowa' && !book) el('bnHelp').hidden=false;
+    }
     if (lookup===controller) proposal(name,code,book);
   }));
   clearTimeout(timeout);
