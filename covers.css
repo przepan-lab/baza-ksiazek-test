@@ -91,3 +91,6 @@ html:has(#coverViewer[open]){overflow:hidden}
 .zoomBar button:hover,.zoomBar button:focus-visible{background:#ffffff30}
 #zoomReset{font-size:.95rem;min-width:4rem;font-variant-numeric:tabular-nums}
 #closeCover{background:#ffffff24}
+#onlinePreview .bookCover{display:block;width:min(9rem,50%);margin:.65rem auto}
+#coverBox #coverLookup{width:100%;margin-bottom:.25rem}
+#onlineInfo:empty{display:none}

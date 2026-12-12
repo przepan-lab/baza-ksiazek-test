@@ -12,7 +12,7 @@ let busy = false;
 let draftId;
 el('client').value = localStorage.getItem('test-client-id') || '590992447770-stslv1290o1e35eumq2rogql3199sjol.apps.googleusercontent.com';
 el('settings').open = !el('client').value;
-document.querySelector('main > small').textContent = 'Wersja testowa 15';
+document.querySelector('main > small').textContent = 'Wersja testowa 16';
 
 function controls() {
   el('save').disabled = el('refresh').disabled = !token || busy;
@@ -280,11 +280,22 @@ for (const [key,spec] of Object.entries(fields)) {
   label.append(spec.label,input);
   el('specific').append(label);
 }
+function isbn13(value) {
+  let s = String(value).replace(/[\s-]/g,'').toUpperCase();
+  if (/^\d{9}[\dX]$/.test(s)) {
+    if ([...s].reduce((n,c,i)=>n+(c==='X'?10:Number(c))*(10-i),0)%11) return '';
+    s='978'+s.slice(0,9);
+  } else if (!/^97[89]\d{10}$/.test(s)) return '';
+  const sum=[...s.slice(0,12)].reduce((n,c,i)=>n+Number(c)*(i%2?3:1),0);
+  const normalized=s.slice(0,12)+(10-sum%10)%10;
+  return s.length===12 || normalized===s ? normalized : '';
+}
 function profileForm() {
   const profile = profiles[el('mediaType').value];
   el('titleLabel').textContent = profile.title;
   el('creatorLabel').textContent = profile.creator;
   el('isbnRow').hidden = el('scanActions').hidden = !profile.isbn;
+  covers.syncButton();
   el('seriesScan').hidden = Boolean(editing);
   for (const key of Object.keys(fields)) el('media-'+key).parentElement.hidden = !profile.fields.includes(key);
 }
@@ -396,6 +407,11 @@ el('login').onclick = () => task(async () => {
 el('form').oninput = () => { draftId = undefined; };
 el('form').onsubmit = event => {
   event.preventDefault();
+  if (covers.isPending()) {
+    el('status').textContent='Poczekaj na podgląd lub pomiń pobieranie okładki.';
+    el('coverLookup').focus();
+    return;
+  }
   task(async () => {
     const title = el('titleInput').value.trim();
     if (!title) throw Error('Wpisz tytuł książki.');

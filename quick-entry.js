@@ -10,16 +10,6 @@ el('endSeries').onclick = () => setSeries(false);
 let cameraSession = 0;
 let stream, scanner, lookup, otherLookup;
 const scanDialog = el('scanDialog');
-function isbn13(value) {
-  let s = String(value).replace(/[\s-]/g,'').toUpperCase();
-  if (/^\d{9}[\dX]$/.test(s)) {
-    if ([...s].reduce((n,c,i)=>n+(c==='X'?10:Number(c))*(10-i),0)%11) return '';
-    s='978'+s.slice(0,9);
-  } else if (!/^97[89]\d{10}$/.test(s)) return '';
-  const sum=[...s.slice(0,12)].reduce((n,c,i)=>n+Number(c)*(i%2?3:1),0);
-  const normalized=s.slice(0,12)+(10-sum%10)%10;
-  return s.length===12 || normalized===s ? normalized : '';
-}
 function stopCamera() {
   cameraSession++;
   stream?.getTracks().forEach(t=>t.stop());
@@ -64,7 +54,7 @@ document.addEventListener('book-form-reset',()=>{setSeries(false); if(scanDialog
 window.addEventListener('pagehide',stopCamera);
 function useEdition(code,book={},other=false) {
   dismissScan();
-  if (code) el('isbn').value=code;
+  if (code) { el('isbn').value=code; covers.isbnChanged(); }
   for (const [id,value] of Object.entries(book)) {
     if (value && !el(id).value.trim()) el(id).value=value;
   }
@@ -154,6 +144,7 @@ async function findEdition(code) {
   stopCamera(); clearLookup();
   if (!code) { el('scanMsg').textContent='Sprawdź numer ISBN i jego cyfrę kontrolną.';return; }
   el('scanCode').value=code;
+  covers.prepare(code);
   el('otherTitle').value=el('titleInput').value.slice(0,160);
   el('otherAuthor').value=el('author').value.split('\n')[0].slice(0,160);
   el('otherEdition').hidden=false;

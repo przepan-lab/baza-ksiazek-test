@@ -249,20 +249,15 @@ const covers = (() => {
     };
   }
   let openViewer;
-  function show(container,book) {
-    const id=privateId.exec(book?.cover)?.[1] || driveId.exec(book?.cover)?.[1];
-    if (!id && !book?.thumbnail) return;
-    const img=document.createElement('img');
-    img.className='bookCover';
-    img.alt='Okładka';
+  function enableViewer(img,title) {
     img.tabIndex=0;
     img.setAttribute('role','button');
     img.setAttribute('aria-haspopup','dialog');
-    img.setAttribute('aria-label','Powiększ okładkę – '+book.title);
+    img.setAttribute('aria-label','Powiększ okładkę – '+title);
     img.onclick=e=>{
       e.preventDefault();
       e.stopPropagation();
-      openViewer(img,book.title);
+      openViewer(img,title);
     };
     img.onkeydown=e=>{
       if (e.key==='Enter' || e.key===' ') {
@@ -271,6 +266,14 @@ const covers = (() => {
         img.click();
       }
     };
+  }
+  function show(container,book) {
+    const id=privateId.exec(book?.cover)?.[1] || driveId.exec(book?.cover)?.[1];
+    if (!id && !book?.thumbnail) return;
+    const img=document.createElement('img');
+    img.className='bookCover';
+    img.alt='Okładka';
+    enableViewer(img,book.title);
     container.append(img);
     if (id) {
       img.dataset.id=id;
@@ -280,18 +283,120 @@ const covers = (() => {
       img.src='data:image/jpeg;base64,'+book.thumbnail;
     }
   }
+  // Only keep the last ISBN lookup. A scan can start it while the user
+  // checks the edition. No Drive credentials are sent to the cover service.
+  let lookup, candidate, pending=false, debounce;
+  async function fetchCover(code,signal) {
+    const numbers=[code];
+    if (code.startsWith('978')) {
+      const stem=code.slice(3,12);
+      const check=(11-[...stem].reduce((n,d,i)=>n+Number(d)*(10-i),0)%11)%11;
+      numbers.push(stem+(check===10?'X':check));
+    }
+    for (const number of numbers) {
+      const response=await fetch('https://covers.openlibrary.org/b/isbn/'+number+'-L.jpg?default=false',{
+        signal,credentials:'omit',referrerPolicy:'no-referrer'
+      });
+      if (response.status===404) continue;
+      if (!response.ok) throw Error();
+      const blob=await response.blob();
+      if (!/^image\/(jpeg|png|webp)$/.test(blob.type) || blob.size>10000000) throw Error();
+      const bitmap=await createImageBitmap(blob);
+      try {
+        if (bitmap.width<80 || bitmap.height<100) continue;
+        // Fit the whole digital cover without running photographic edge detection.
+        const canvas=document.createElement('canvas');
+        canvas.width=900;
+        canvas.height=1200;
+        const ctx=canvas.getContext('2d');
+        ctx.fillStyle='white';
+        ctx.fillRect(0,0,900,1200);
+        const scale=Math.min(900/bitmap.width,1200/bitmap.height);
+        const w=bitmap.width*scale,h=bitmap.height*scale;
+        ctx.drawImage(bitmap,(900-w)/2,(1200-h)/2,w,h);
+        const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.87));
+        if (!jpeg) throw Error();
+        return jpeg;
+      } finally { bitmap.close(); }
+    }
+    return null;
+  }
+  function prepare(code) {
+    if (!code || source || removed || original?.cover || original?.thumbnail) return;
+    if (lookup?.code===code) return lookup.result;
+    lookup?.controller.abort();
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),9000);
+    const result=fetchCover(code,controller.signal).catch(()=>undefined).finally(()=>clearTimeout(timeout));
+    lookup={code,controller,result};
+    return result;
+  }
+  function stopLookup() {
+    clearTimeout(debounce);
+    lookup?.controller.abort();
+    lookup=null;
+    pending=false;
+    candidate=null;
+    el('coverLookup').textContent='Pobierz okładkę po ISBN';
+    el('onlineInfo').textContent='';
+    el('onlinePreview').replaceChildren();
+  }
+  function isbnChanged(delay=0) {
+    syncButton();
+    const code=isbn13(el('isbn').value);
+    if (candidate?.code===code) return;
+    if (candidate || pending) reset(original);
+    if (source || removed || original?.cover || original?.thumbnail || el('isbnRow').hidden) return;
+    if (!code) {
+      stopLookup();
+      return;
+    }
+    const current=generation;
+    pending=true;
+    el('coverLookup').textContent='Pomiń pobieranie';
+    el('onlineInfo').textContent='Szukam okładki w Open Library…';
+    debounce=setTimeout(async()=>{
+      const jpeg=await prepare(code);
+      if (current!==generation || !pending || code!==isbn13(el('isbn').value)) return;
+      pending=false;
+      el('coverLookup').textContent='Spróbuj ponownie';
+      if (!jpeg) {
+        lookup=null;
+        el('onlineInfo').textContent=(jpeg===null ? 'Brak okładki w Open Library.' : 'Nie udało się pobrać okładki.')+
+          ' Możesz zrobić zdjęcie, wybrać plik lub zapisać bez okładki.';
+        return;
+      }
+      changed();
+      candidate={code,jpeg};
+      source=URL.createObjectURL(jpeg);
+      const img=document.createElement('img');
+      img.className='bookCover';
+      img.src=source;
+      img.alt='Okładka z Open Library';
+      enableViewer(img,el('titleInput').value || code);
+      el('onlinePreview').replaceChildren(img);
+      el('onlineInfo').textContent='Open Library · ISBN '+code+'. Sprawdź okładkę przed zapisem.';
+      el('coverLookup').textContent='Pomiń tę okładkę';
+    },delay);
+  }
+  function syncButton() {
+    el('coverLookup').hidden=el('isbnRow').hidden || !el('isbn').value || !isbn13(el('isbn').value) ||
+      !!(original?.cover || original?.thumbnail || removed || (source && !candidate));
+  }
   function changed() {
     draftId=undefined;
     uploaded=null;
   }
   function reset(book) {
     generation++;
+    stopLookup();
     changed();
     original=book;
     removed=false;
     editor?.reset();
     if (source) URL.revokeObjectURL(source);
     source=null;
+    syncButton();
     clear(el('oldCover'));
     el('oldCover').replaceChildren();
     show(el('oldCover'),book);
@@ -306,6 +411,7 @@ const covers = (() => {
     reset(original);
     const current=generation;
     source=URL.createObjectURL(file);
+    syncButton();
     el('removeCover').hidden=true;
     el('undoCover').hidden=false;
     el('coverInfo').textContent='Przygotowuję podgląd…';
@@ -323,6 +429,15 @@ const covers = (() => {
   }
   function init() {
     openViewer=initViewer();
+    el('isbn').addEventListener('input',()=>isbnChanged(450));
+    el('mediaType').addEventListener('change',()=>{
+      if (el('isbnRow').hidden && (pending || candidate)) reset(original);
+      syncButton();
+    });
+    el('coverLookup').onclick=()=>{
+      if (pending || candidate) reset(original);
+      else isbnChanged();
+    };
     el('copyCovers').onclick=()=>task(copyEarlier);
     el('takeCover').onclick=()=>el('coverCamera').click();
     el('pickCover').onclick=()=>el('coverFile').click();
@@ -331,6 +446,7 @@ const covers = (() => {
     el('removeCover').onclick=()=>{
       reset(original);
       removed=true;
+      syncButton();
       clear(el('oldCover'));
       el('oldCover').replaceChildren();
       el('removeCover').hidden=true;
@@ -341,14 +457,15 @@ const covers = (() => {
   async function apply(book) {
     if (!removed && !source) return;
     if (source && !uploaded) {
-      if (!editor) throw Error('Poczekaj na podgląd okładki lub cofnij zmianę.');
-      const jpeg=await editor.jpeg();
+      if (candidate && candidate.code!==isbn13(book.isbn)) throw Error('Sprawdź numer ISBN okładki.');
+      if (!candidate && !editor) throw Error('Poczekaj na podgląd okładki lub cofnij zmianę.');
+      const jpeg=candidate?.jpeg || await editor.jpeg();
       uploaded=await saveImage(await coverFolder(),book,jpeg);
     }
     book.cover=removed ? '' : uploaded;
     book.thumbnail='';
   }
-  return {init,reset,show,clear,apply,addLink,updatePanel,logout(){
+  return {init,prepare,isbnChanged,syncButton,isPending:()=>pending,reset,show,clear,apply,addLink,updatePanel,logout(){
     cache.clear();
     el('folderLink').hidden=true;
     el('folderLink').removeAttribute('href');
