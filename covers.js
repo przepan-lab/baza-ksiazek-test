@@ -150,12 +150,127 @@ const covers = (() => {
     line.append(link);
     card.append(line);
   }
+  function initViewer() {
+    const dialog=el('coverViewer'), stage=el('coverStage'), image=el('largeCover');
+    const pointers=new Map();
+    let scale=1, x=0, y=0, start, tap=false;
+
+    function paint() {
+      const bound=(offset,size,viewport)=>{
+        const limit=Math.max(0,(size*scale-viewport)/2);
+        return Math.max(-limit,Math.min(limit,offset));
+      };
+      x=bound(x,image.offsetWidth,stage.clientWidth);
+      y=bound(y,image.offsetHeight,stage.clientHeight);
+      image.style.transform='translate('+x+'px,'+y+'px) scale('+scale+')';
+      stage.classList.toggle('zoomed',scale>1);
+      el('zoomReset').textContent=Math.round(100*scale)+'%';
+      el('zoomOut').disabled=scale<=1;
+      el('zoomIn').disabled=scale>=5;
+    }
+    function fit() {
+      if (!dialog.open || !image.naturalWidth) return;
+      const ratio=Math.min(stage.clientWidth/image.naturalWidth,stage.clientHeight/image.naturalHeight);
+      image.style.width=image.naturalWidth*ratio+'px';
+      image.style.height=image.naturalHeight*ratio+'px';
+      scale=1;
+      x=y=0;
+      paint();
+    }
+    function zoom(next,fromX=0,fromY=0,toX=fromX,toY=fromY) {
+      next=Math.max(1,Math.min(5,next));
+      x=toX+(x-fromX)*next/scale;
+      y=toY+(y-fromY)*next/scale;
+      scale=next;
+      paint();
+    }
+    image.onload=fit;
+    new ResizeObserver(fit).observe(stage);
+    el('closeCover').onclick=()=>dialog.close();
+    el('zoomReset').onclick=fit;
+    el('zoomIn').onclick=()=>zoom(scale*1.5);
+    el('zoomOut').onclick=()=>zoom(scale/1.5);
+    dialog.onclose=()=>{
+      pointers.clear();
+      image.removeAttribute('src');
+      image.alt='';
+    };
+    dialog.onkeydown=e=>{
+      if (e.key==='+' || e.key==='=') zoom(scale*1.5);
+      else if (e.key==='-') zoom(scale/1.5);
+      else if (e.key==='0') fit();
+      else if (e.key==='ArrowRight') x-=50;
+      else if (e.key==='ArrowLeft') x+=50;
+      else if (e.key==='ArrowUp') y+=50;
+      else if (e.key==='ArrowDown') y-=50;
+      else return;
+      e.preventDefault();
+      paint();
+    };
+    stage.onwheel=e=>{
+      e.preventDefault();
+      zoom(scale*Math.exp(-e.deltaY*.002),e.clientX-stage.clientWidth/2,e.clientY-stage.clientHeight/2);
+    };
+    // Measure both fingers relative to the centre of the fitted image.
+    function gesture() {
+      const [a,b=a]=pointers.values();
+      return {x:(a.clientX+b.clientX-stage.clientWidth)/2,
+        y:(a.clientY+b.clientY-stage.clientHeight)/2,
+        distance:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY))};
+    }
+    stage.onpointerdown=e=>{
+      if (e.button!==0) return;
+      stage.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId,e);
+      tap=pointers.size===1;
+      start=gesture();
+    };
+    stage.onpointermove=e=>{
+      if (!pointers.has(e.pointerId)) return;
+      const before=gesture();
+      pointers.set(e.pointerId,e);
+      const after=gesture();
+      if (Math.hypot(start.x-after.x,start.y-after.y)>6) tap=false;
+      zoom(scale*after.distance/before.distance,before.x,before.y,after.x,after.y);
+    };
+    stage.onpointerup=stage.onpointercancel=stage.onlostpointercapture=e=>{
+      if (!pointers.delete(e.pointerId)) return;
+      if (tap && e.type==='pointerup' && Math.hypot(start.x-e.clientX+stage.clientWidth/2,start.y-e.clientY+stage.clientHeight/2)<=6)
+        dialog.close();
+      tap=false;
+    };
+    return (img,title)=>{
+      if (!img.naturalWidth || dialog.open) return;
+      img.focus({preventScroll:true});
+      image.alt='Okładka – '+title;
+      image.src=img.src;
+      dialog.showModal();
+      fit();
+    };
+  }
+  let openViewer;
   function show(container,book) {
     const id=privateId.exec(book?.cover)?.[1] || driveId.exec(book?.cover)?.[1];
     if (!id && !book?.thumbnail) return;
     const img=document.createElement('img');
     img.className='bookCover';
     img.alt='Okładka';
+    img.tabIndex=0;
+    img.setAttribute('role','button');
+    img.setAttribute('aria-haspopup','dialog');
+    img.setAttribute('aria-label','Powiększ okładkę – '+book.title);
+    img.onclick=e=>{
+      e.preventDefault();
+      e.stopPropagation();
+      openViewer(img,book.title);
+    };
+    img.onkeydown=e=>{
+      if (e.key==='Enter' || e.key===' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        img.click();
+      }
+    };
     container.append(img);
     if (id) {
       img.dataset.id=id;
@@ -207,6 +322,7 @@ const covers = (() => {
     }
   }
   function init() {
+    openViewer=initViewer();
     el('copyCovers').onclick=()=>task(copyEarlier);
     el('takeCover').onclick=()=>el('coverCamera').click();
     el('pickCover').onclick=()=>el('coverFile').click();
