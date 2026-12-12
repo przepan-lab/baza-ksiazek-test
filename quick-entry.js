@@ -8,7 +8,7 @@ function setSeries(active) {
 }
 el('endSeries').onclick = () => setSeries(false);
 let cameraSession = 0;
-let stream, scanner, lookup;
+let stream, scanner, lookup, otherLookup;
 const scanDialog = el('scanDialog');
 function isbn13(value) {
   let s = String(value).replace(/[\s-]/g,'').toUpperCase();
@@ -31,6 +31,10 @@ function stopCamera() {
   el('torch').setAttribute('aria-pressed','false');
 }
 function clearLookup() {
+  resetOtherResults();
+  el('otherEdition').hidden=true;
+  el('otherEdition').open=false;
+  el('otherSearch').reset();
   lookup?.abort();
   lookup=null;
   el('editions').replaceChildren();
@@ -58,7 +62,7 @@ el('closeScan').onclick=finishScan;
 scanDialog.oncancel=e=>{e.preventDefault();finishScan();};
 document.addEventListener('book-form-reset',()=>{setSeries(false); if(scanDialog.open) dismissScan();});
 window.addEventListener('pagehide',stopCamera);
-function useEdition(code,book={}) {
+function useEdition(code,book={},other=false) {
   dismissScan();
   if (code) el('isbn').value=code;
   for (const [id,value] of Object.entries(book)) {
@@ -66,7 +70,9 @@ function useEdition(code,book={}) {
   }
   draftId=undefined;
   el('more').open=true;
-  el('status').textContent='Sprawdź dane i zatwierdź przyciskiem „Zapisz na Dysku”.';
+  el('status').textContent=other ?
+    'Zachowano ISBN '+code+'. Opis może dotyczyć innego wydania. Sprawdź rok i wydawnictwo przed zapisem.' :
+    'Sprawdź dane i zatwierdź przyciskiem „'+el('save').textContent+'”.';
   el('titleInput').focus();
 }
 el('manualScan').onclick=()=>useEdition(isbn13(el('scanCode').value));
@@ -82,17 +88,75 @@ function fromBN(data,code) {
     const values=(tags,keys)=>marc.filter(([tag])=>tags.includes(tag)).flatMap(([,f])=>
       (f.subfields || []).flatMap(sub=>Object.entries(sub).filter(([k])=>keys.includes(k)).map(([,v])=>v)));
     const codes=[b.isbnIssn,...values(['020'],['a'])];
-    if (!codes.some(raw=>String(raw).split(/[;,()]/).some(s=>isbn13(s)===code))) continue;
+    if (code!==null && !codes.some(raw=>String(raw).split(/[;,()]/).some(s=>isbn13(s)===code))) continue;
     const authors=values(['100','110'],['a']).map(s=>s.replace(/[,; ]+$/,'').split(', ').reverse().join(' '));
     return {titleInput:values(['245'],['a','b','n','p']).join(' ').replace(/ +:/g,':').replace(/[ /:;]+$/,'') || b.title,author:authors.join('\n'),
       year:String(b.publicationYear || '').match(/\d{4}/)?.[0],category:values(['655','650'],['a'])[0],
       'media-publisher':(values(['260','264'],['b'])[0] || b.publisher || '').replace(/[ ,;]+$/,'')};
   }
 }
+function resetOtherResults() {
+  otherLookup?.abort();
+  otherLookup=null;
+  el('otherResults').replaceChildren();
+  el('otherMsg').textContent='';
+}
+el('otherSearch').oninput=resetOtherResults;
+el('otherSearch').onsubmit=async e=>{
+  e.preventDefault();
+  resetOtherResults();
+  const code=isbn13(el('scanCode').value);
+  if (!code) return;
+  const query=new URLSearchParams();
+  const title=el('otherTitle').value.trim(), author=el('otherAuthor').value.trim();
+  if (title) query.set('title',title);
+  if (author) query.set('author',author);
+  const msg=el('otherMsg');
+  if (!query.size) {
+    msg.textContent='Wpisz tytuł lub nazwisko autora.';
+    return;
+  }
+  const controller=otherLookup=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),10000);
+  msg.textContent='Szukam innych wydań w Bibliotece Narodowej…';
+  try {
+    const url=bnProxyUrl ? bnProxyUrl+'/search?'+query : 'https://data.bn.org.pl/api/bibs.json?'+query+'&limit=20';
+    const response=await fetch(url,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+    if (!response.ok) throw Error();
+    const data=await response.json();
+    if (controller!==otherLookup) return;
+    if (!Array.isArray(data.bibs)) throw Error();
+    const seen=new Set();
+    const results=[];
+    for (const b of data.bibs) {
+      const book=fromBN({bibs:[b]},null);
+      if (!book?.titleInput) continue;
+      const label=[book.titleInput,book.author].filter(Boolean).join(' — ');
+      const detail=[book['media-publisher'],book.year,b.isbnIssn && 'ISBN wydania '+b.isbnIssn].filter(Boolean).join(' · ');
+      const key=JSON.stringify([label,detail]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const button=action(label,()=>useEdition(code,book,true));
+      const info=document.createElement('small');
+      info.textContent=detail;
+      button.append(info);
+      results.push({button,match:title && fold(book.titleInput).startsWith(fold(title))});
+    }
+    results.sort((a,b)=>Number(b.match)-Number(a.match));
+    el('otherResults').replaceChildren(...results.map(r=>r.button));
+    msg.textContent=results.length ? 'Wybierz opis. Zachowamy Twój ISBN '+code+'. Sprawdź rok i wydawnictwo przed zapisem.' :
+      'Brak wyników w BN. Spróbuj krótszego tytułu lub samego nazwiska.';
+  } catch {
+    if (controller===otherLookup) msg.textContent='Nie udało się pobrać wyników z BN. Spróbuj ponownie lub użyj samego ISBN.';
+  } finally {clearTimeout(timeout);}
+};
 async function findEdition(code) {
   stopCamera(); clearLookup();
   if (!code) { el('scanMsg').textContent='Sprawdź numer ISBN i jego cyfrę kontrolną.';return; }
   el('scanCode').value=code;
+  el('otherTitle').value=el('titleInput').value.slice(0,160);
+  el('otherAuthor').value=el('author').value.split('\n')[0].slice(0,160);
+  el('otherEdition').hidden=false;
   el('scanMsg').textContent='Szukam wydania…';
   const bn='https://data.bn.org.pl/api/bibs.json?isbnIssn='+code+'&limit=5';
   el('bnLink').href=bn;
@@ -128,7 +192,11 @@ async function findEdition(code) {
     if (lookup===controller) proposal(name,code,book);
   }));
   clearTimeout(timeout);
-  if (lookup===controller) el('scanMsg').textContent=el('editions').children.length>1?'Wybierz wydanie do sprawdzenia.':'Brak dostępnego opisu. Możesz użyć samego ISBN lub wczytać wynik BN.';
+  if (lookup!==controller) return;
+  const found=el('editions').children.length>1;
+  if (!found) el('otherEdition').open=true;
+  el('scanMsg').textContent=found ? 'Wybierz wydanie do sprawdzenia.' :
+    'Nie znaleziono opisu dla tego ISBN. Wpisz tytuł lub autora poniżej.';
 }
 el('findEdition').onsubmit=e=>{e.preventDefault();findEdition(isbn13(el('scanCode').value));};
 el('scanCode').oninput=()=>{clearLookup();el('scanMsg').textContent='';};
