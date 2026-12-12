@@ -9,7 +9,7 @@ let busy = false;
 let draftId;
 el('client').value = localStorage.getItem('test-client-id') || '590992447770-stslv1290o1e35eumq2rogql3199sjol.apps.googleusercontent.com';
 el('settings').open = !el('client').value;
-document.querySelector('main > small').textContent = 'Wersja testowa 12';
+document.querySelector('main > small').textContent = 'Wersja testowa 13';
 
 function controls() {
   el('save').disabled = el('refresh').disabled = !token || busy;
@@ -30,7 +30,8 @@ async function task(action) {
 
 async function request(url, options = {}) {
   const headers = new Headers(options.headers);
-  headers.set('Authorization', 'Bearer ' + token);
+  const sessionToken = token;
+  headers.set('Authorization', 'Bearer ' + sessionToken);
   const stage = url.includes('/upload/') ? 'wysyłanie książki' :
     url.includes('/revisions') ? 'odczyt historii zapisów' : 'odczyt katalogu';
   let response;
@@ -40,7 +41,11 @@ async function request(url, options = {}) {
     throw Error('Brak odpowiedzi Dysku Google (' + stage + '). Sprawdź połączenie i ponów próbę.');
   }
   if (response.status === 401) {
-    token = '';
+    if (sessionToken && token === sessionToken) {
+      token = '';
+      controls();
+      el('status').textContent = 'Sesja wygasła. Połącz się ponownie.';
+    }
     throw Error('Sesja wygasła. Połącz się ponownie.');
   }
   if (response.status === 412) throw Error('Katalog zmienił się na innym urządzeniu. Ponów zapis.');
@@ -285,6 +290,7 @@ function openForm(book) {
   editing = book;
   draftId = undefined;
   el('form').reset();
+  covers.reset(book);
   fillLocation(book?.placeId || '',book?.locationId || '');
   el('heading').textContent = book ? 'Edytuj pozycję' : 'Dodaj pozycję';
   el('cancel').hidden = !book;
@@ -301,6 +307,7 @@ function openForm(book) {
 el('cancel').onclick = () => openForm();
 profileForm();
 function render(books) {
+  covers.clear(el('books'));
   el('books').replaceChildren();
   el('categories').replaceChildren(...[...new Set(books.map(b => b.category).filter(Boolean))].sort().map(c => new Option(c,c)));
   const terms = fold(el('search').value).split(/\s+/).filter(Boolean);
@@ -317,6 +324,7 @@ function render(books) {
     author.textContent = book.author;
     const card = document.createElement('details');
     const summary = document.createElement('summary');
+    covers.show(summary,book);
     summary.append(book.title,author);
     card.append(summary);
     const type = book.mediaType || 'Książka';
@@ -358,6 +366,7 @@ el('login').onclick = () => task(async () => {
   token = '';
   revisionCache.clear();
   cachedFileId = undefined;
+  covers.logout();
   resetBackups();
   openForm();
   showCatalog({books:[],nodes:[]});
@@ -399,6 +408,7 @@ el('form').onsubmit = event => {
       const book = {...existing,id,title,authors,placeId,locationId,author:authors.join(', '),mediaType:el('mediaType').value,
         mediaDetails,revision:(existing?.revision || 0)+1,changeId:draftId};
       for (const key of ['isbn','year','category','notes']) book[key] = el(key).value.trim();
+      await covers.apply(book);
       if (existing) current.books[current.books.indexOf(existing)] = book;
       else current.books.push(book);
       await uploadCatalog(current);
@@ -533,4 +543,5 @@ function changeNode(node,parent,remove=false) {
 }
 el('addPlace').onclick = () => changeNode(null,'');
 el('search').oninput = el('filter').onchange = () => render(catalog.books);
+covers.init();
 showCatalog(catalog);

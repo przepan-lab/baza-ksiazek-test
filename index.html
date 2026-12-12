@@ -9,7 +9,7 @@
 #otherEdition button,#editions button{width:100%;margin:.4rem 0 0;overflow-wrap:anywhere}
 #otherResults button{text-align:left;background:white;color:inherit}
 #otherResults small{display:block;color:#625843;margin-top:.25rem}
-</style><main><small>Wersja testowa</small><h1>Baza książek</h1>
+</style><link rel="stylesheet" href="covers.css?v=13"><main><small>Wersja testowa</small><h1>Baza książek</h1>
 <details id="settings"><summary>Ustawienia połączenia Google</summary><label>Identyfikator klienta Google OAuth<input id="client" placeholder="…apps.googleusercontent.com" autocomplete="off"></label></details>
 <p><button id="login">Połącz z Google</button> <button id="refresh" disabled>Odśwież listę</button></p><p id="status" role="status">Połącz się, aby otworzyć swój katalog testowy.</p>
 <section><details id="placesPanel"><summary><strong>Miejsca i lokalizacje</strong></summary><fieldset id="placeTools" disabled><button id="addPlace">Dodaj miejsce</button><div id="tree"></div></fieldset></details></section>
@@ -18,6 +18,20 @@
 <label><span id="titleLabel">Tytuł</span><input id="titleInput" required maxlength="500"></label>
 <label><span id="creatorLabel">Autor</span> <small>(każda osoba w osobnym wierszu)</small><textarea id="author" rows="2"></textarea></label>
 <label>Miejsce<select id="place"></select></label><label>Lokalizacja<select id="location"></select></label>
+<div id="coverBox">
+<strong>Okładka</strong>
+<div id="oldCover"></div>
+<div class="scan-actions">
+<button type="button" id="takeCover">Zrób zdjęcie</button>
+<button type="button" id="pickCover">Pobierz z pliku</button>
+</div>
+<input hidden id="coverCamera" type="file" accept="image/*" capture="environment">
+<input hidden id="coverFile" type="file" accept="image/*">
+<div id="framing" hidden></div>
+<small role="status" id="coverInfo"></small>
+<button type="button" id="undoCover" hidden>Cofnij zmianę</button>
+<button type="button" id="removeCover" hidden>Odłącz okładkę</button>
+</div>
 <details id="more"><summary>Dane wydania i notatki</summary>
 <label id="isbnRow">ISBN<input id="isbn" maxlength="32"></label>
 <label>Kategoria<input id="category" list="categories" maxlength="500"><datalist id="categories"></datalist></label>
@@ -49,4 +63,4 @@
 </details>
 <details id="bnHelp" hidden><summary>Dane z Biblioteki Narodowej</summary><p>Otwórz wynik BN, zapisz go jako plik JSON i wybierz poniżej.</p><a id="bnLink" target="_blank" rel="noopener noreferrer">Otwórz wynik BN</a><label>Wczytaj wynik BN<input type="file" id="bnFile" accept=".json,application/json"></label></details>
 <p><button id="manualScan">Wpisz ręcznie</button> <button id="closeScan">Zamknij</button></p></dialog></main>
-<script src="https://accounts.google.com/gsi/client" async defer></script><script src="app.js?v=12" defer></script><script src="backup.js?v=7" defer></script><script src="bn-config.js?v=10" defer></script><script src="quick-entry.js?v=12" defer></script></html>
+<script src="https://accounts.google.com/gsi/client" async defer></script><script src="covers.js?v=13" defer></script><script src="app.js?v=13" defer></script><script src="backup.js?v=7" defer></script><script src="bn-config.js?v=10" defer></script><script src="quick-entry.js?v=13" defer></script></html>

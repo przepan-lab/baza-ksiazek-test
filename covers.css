@@ -1,0 +1,78 @@
+.corner-stage {
+  position: relative;
+  width: min(calc(100% - 40px), 540px, calc(48vh * var(--photo-ratio)));
+  aspect-ratio: var(--photo-ratio);
+  margin: 20px auto;
+  background: #e9e1d7;
+}
+.corner-stage img,
+.corner-stage svg {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+}
+.corner-stage polygon {
+  fill: #ac553424;
+  stroke: #fff;
+  stroke-width: 2.5;
+  filter: drop-shadow(0 0 1px #23201e);
+}
+.corner-point {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+  cursor: grab;
+  border-radius: 50%;
+}
+.corner-point:after {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: auto;
+  border: 3px solid white;
+  border-radius: 50%;
+  background: #90472d;
+  box-shadow:
+    0 0 0 1px #523723,
+    0 1px 5px #0006;
+}
+.corner-point:active {
+  cursor: grabbing;
+}
+.cover-size summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cover-size > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+#coverBox{margin:1rem 0;border-block:1px solid #dfdacd;padding:.8rem 0}
+#coverBox button{margin:0;color:#803d26;background:#fff}
+#coverBox .scan-actions{margin-top:.4rem}
+#coverBox small{display:block;margin:.5rem 0}
+#coverBox .hint{font-size:.9rem;margin:.5rem 0}
+#coverBox .framing-title{display:block;font-weight:600;margin-top:.7rem}
+.framing-controls{display:grid;grid-template-columns:36% minmax(0,1fr);gap:.7rem}
+.framing-settings{display:grid;gap:.4rem;align-content:start}
+.framing-settings button{font-size:.9rem;padding:.5rem .3rem}
+.framing-controls canvas,.bookCover{width:100%;aspect-ratio:3/4;object-fit:contain;background:white;box-shadow:0 2px 6px #49351d30;border-radius:4px}
+#oldCover .bookCover{width:6rem;display:block;margin:.6rem 0}
+#books .bookCover{float:right;width:3.3rem;margin-left:.75rem}
+#books summary{display:flow-root;cursor:pointer}
+#books summary:before{content:'▸ ';color:#90472d}
+#books details[open] summary:before{content:'▾ '}
+#books details[open] .bookCover{width:min(42%,12rem)}
+#books .bookCover{font-size:.75rem;font-weight:400}
