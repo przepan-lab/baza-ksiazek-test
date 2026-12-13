@@ -31,7 +31,6 @@ function clearLookup() {
   el('editionNotice').hidden=el('googleEdition').hidden=true;
   el('googleEdition').removeAttribute('href');
   el('sourceErrors').textContent='';
-  el('bnHelp').hidden=true;
 }
 function startScan(series) {
   stopCamera(); clearLookup();
@@ -40,7 +39,7 @@ function startScan(series) {
   el('scanHeading').textContent=series?'Skanuj seryjnie':'Skanuj ISBN';
   el('scanCode').value=editing ? el('isbn').value : '';
   el('scanMsg').textContent=series?'Po zapisaniu pozycji możesz zeskanować następną.':'';
-  el('barcodePhoto').value=el('bnFile').value='';
+  el('barcodePhoto').value='';
   scanDialog.showModal();
   el('cameraBtn').focus();
 }
@@ -152,7 +151,6 @@ async function findEdition(code) {
   el('otherEdition').hidden=false;
   el('scanMsg').textContent='Szukam wydania…';
   const bn='https://data.bn.org.pl/api/bibs.json?isbnIssn='+code+'&limit=5';
-  el('bnLink').href=bn;
   const controller=new AbortController();lookup=controller;
   const record=covers.editionRecord(code,controller.signal);
   const failures=[];
@@ -192,8 +190,6 @@ async function findEdition(code) {
     } catch (error) {
       const label=name==='Google Books' ? 'Google Books (opis)' : name;
       failures.push(label+(error.status===429 ? ' – limit zapytań' : ''));
-    } finally {
-      if (lookup===controller && name==='Biblioteka Narodowa' && !book) el('bnHelp').hidden=false;
     }
     if (lookup===controller) proposal(name,code,book);
   });
@@ -222,15 +218,6 @@ async function findEdition(code) {
 }
 el('findEdition').onsubmit=e=>{e.preventDefault();findEdition(isbn13(el('scanCode').value));};
 el('scanCode').oninput=()=>{clearLookup();el('scanMsg').textContent='';};
-el('bnFile').onchange=async()=>{
-  const code=isbn13(el('scanCode').value),file=el('bnFile').files[0];
-  if (!file || !code) return;
-  try {
-    const book=fromBN(JSON.parse(await file.text()),code);
-    if (!book) throw Error();
-    if (scanDialog.open && code===isbn13(el('scanCode').value)) proposal('Biblioteka Narodowa',code,book);
-  } catch {el('scanMsg').textContent='Plik nie zawiera opisu dla tego ISBN.';}
-};
 function acceptBarcode(session, raw) {
   const code = isbn13(raw);
   if (!code || session !== cameraSession) return;

@@ -12,7 +12,7 @@ let busy = false;
 let draftId;
 el('client').value = localStorage.getItem('test-client-id') || '590992447770-stslv1290o1e35eumq2rogql3199sjol.apps.googleusercontent.com';
 el('settings').open = !el('client').value;
-document.querySelector('main > small').textContent = 'Wersja testowa 16.2';
+document.querySelector('main > small').textContent = 'Wersja testowa 16.3';
 
 function controls() {
   el('save').disabled = el('refresh').disabled = !token || busy;
