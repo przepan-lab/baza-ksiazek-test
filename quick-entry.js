@@ -28,6 +28,9 @@ function clearLookup() {
   lookup?.abort();
   lookup=null;
   el('editions').replaceChildren();
+  el('editionNotice').hidden=el('googleEdition').hidden=true;
+  el('googleEdition').removeAttribute('href');
+  el('sourceErrors').textContent='';
   el('bnHelp').hidden=true;
 }
 function startScan(series) {
@@ -144,7 +147,6 @@ async function findEdition(code) {
   stopCamera(); clearLookup();
   if (!code) { el('scanMsg').textContent='Sprawdź numer ISBN i jego cyfrę kontrolną.';return; }
   el('scanCode').value=code;
-  covers.prepare(code);
   el('otherTitle').value=el('titleInput').value.slice(0,160);
   el('otherAuthor').value=el('author').value.split('\n')[0].slice(0,160);
   el('otherEdition').hidden=false;
@@ -152,13 +154,21 @@ async function findEdition(code) {
   const bn='https://data.bn.org.pl/api/bibs.json?isbnIssn='+code+'&limit=5';
   el('bnLink').href=bn;
   const controller=new AbortController();lookup=controller;
+  const record=covers.editionRecord(code,controller.signal);
+  const failures=[];
   async function get(url) {
     const response=await fetch(url,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});
-    if (!response.ok) throw Error();
-    return response.json();
+    if (!response.ok) throw Object.assign(Error(),{status:response.status});
+    const data=await response.json();
+    if (!data || typeof data!=='object' || data.error || Array.isArray(data)) throw Error();
+    return data;
   }
   const sources=[
-    ['Biblioteka Narodowa',async()=>fromBN(await get(bnProxyUrl ? bnProxyUrl + '/isbn?isbn=' + code : bn),code)],
+    ['Biblioteka Narodowa',async()=>{
+      const data=await get(bnProxyUrl ? bnProxyUrl + '/isbn?isbn=' + code : bn);
+      if (!Array.isArray(data.bibs)) throw Error();
+      return fromBN(data,code);
+    }],
     ['Open Library',async()=>{
       const key='ISBN:'+code;
       const b=(await get('https://openlibrary.org/api/books?format=json&jscmd=data&bibkeys='+key))[key];
@@ -167,27 +177,48 @@ async function findEdition(code) {
     }],
     ['Google Books',async()=>{
       const data=await get('https://www.googleapis.com/books/v1/volumes?q=isbn:'+code);
+      if (!Array.isArray(data.items) && data.totalItems!==0) throw Error();
       const b=data.items?.map(i=>i.volumeInfo).find(v=>v?.industryIdentifiers?.some(i=>isbn13(i.identifier)===code));
       if (b) return {titleInput:b.title,author:b.authors?.join('\n'),year:b.publishedDate?.match(/\d{4}/)?.[0],category:b.categories?.[0],'media-publisher':b.publisher};
     }]
   ];
   el('editions').append(action('Użyj samego ISBN',()=>useEdition(code)));
   const timeout=setTimeout(()=>controller.abort(),9000);
-  await Promise.allSettled(sources.map(async ([name,load])=>{
+  const tasks=sources.map(async ([name,load])=>{
     let book;
     try {
       book=await load();
+      if (book && !book.titleInput) throw Error();
+    } catch (error) {
+      const label=name==='Google Books' ? 'Google Books (opis)' : name;
+      failures.push(label+(error.status===429 ? ' – limit zapytań' : ''));
     } finally {
       if (lookup===controller && name==='Biblioteka Narodowa' && !book) el('bnHelp').hidden=false;
     }
     if (lookup===controller) proposal(name,code,book);
-  }));
+  });
+  const [entry]=await Promise.all([record,...tasks]);
   clearTimeout(timeout);
   if (lookup!==controller) return;
   const found=el('editions').children.length>1;
+  if (entry===undefined && !found && !failures.some(name=>name.startsWith('Google Books')))
+    failures.push('Google Books (wyszukiwanie odnośnika)');
+  const unavailable=failures.length>0;
   if (!found) el('otherEdition').open=true;
   el('scanMsg').textContent=found ? 'Wybierz wydanie do sprawdzenia.' :
-    'Nie znaleziono opisu dla tego ISBN. Wpisz tytuł lub autora poniżej.';
+    entry ? 'Znaleziono książkę w Google Books, ale nie udało się automatycznie pobrać opisu.' :
+    unavailable ? 'Nie udało się sprawdzić wszystkich źródeł. Spróbuj ponownie lub wyszukaj po tytule.' :
+    'Nie znaleziono książki o tym ISBN. Wpisz tytuł lub autora poniżej.';
+  if (unavailable) {
+    el('sourceErrors').textContent='Chwilowo niedostępne — '+failures.join(', ')+'.';
+    el('editionNotice').hidden=false;
+  }
+  if (entry || (!found && unavailable)) {
+    const link=el('googleEdition');
+    link.href=entry?.page || 'https://books.google.com/books?vid=ISBN'+code;
+    link.textContent=entry ? 'Otwórz książkę w Google Books' : 'Sprawdź ISBN w Google Books';
+    el('editionNotice').hidden=link.hidden=false;
+  }
 }
 el('findEdition').onsubmit=e=>{e.preventDefault();findEdition(isbn13(el('scanCode').value));};
 el('scanCode').oninput=()=>{clearLookup();el('scanMsg').textContent='';};

@@ -9,7 +9,10 @@
 #otherEdition button,#editions button{width:100%;margin:.4rem 0 0;overflow-wrap:anywhere}
 #otherResults button{text-align:left;background:white;color:inherit}
 #otherResults small{display:block;color:#625843;margin-top:.25rem}
-</style><link rel="stylesheet" href="covers.css?v=16.1"><main><small>Wersja testowa</small><h1>Baza książek</h1>
+#editionNotice{margin:.65rem 0;padding:.7rem;background:#f6eee1;border-radius:.5rem}
+#editionNotice a{display:block;color:#803d26;font-weight:600;padding:.35rem 0}
+#sourceErrors{display:block;overflow-wrap:anywhere}
+</style><link rel="stylesheet" href="covers.css?v=16.2"><main><small>Wersja testowa</small><h1>Baza książek</h1>
 <details id="settings"><summary>Ustawienia połączenia Google</summary><label>Identyfikator klienta Google OAuth<input id="client" placeholder="…apps.googleusercontent.com" autocomplete="off"></label></details>
 <p><button id="login">Połącz z Google</button> <button id="refresh" disabled>Odśwież listę</button></p><p id="status" role="status">Połącz się, aby otworzyć swój katalog testowy.</p>
 <div id="coverAccess" hidden>
@@ -63,6 +66,10 @@
 <button id="torch" hidden aria-pressed="false">Latarka</button><button id="cameraBtn">Włącz aparat</button>
 <p id="scanMsg" role="status"></p><label>Zdjęcie kodu<input type="file" id="barcodePhoto" accept="image/*"></label>
 <form id="findEdition"><label>ISBN<input id="scanCode" maxlength="32" autocomplete="off"></label><button>Szukaj wydania</button></form>
+<div id="editionNotice" hidden>
+<a id="googleEdition" target="_blank" rel="noopener noreferrer" hidden></a>
+<small id="sourceErrors"></small>
+</div>
 <div id="editions"></div>
 <details id="otherEdition" hidden>
 <summary>Szukaj po tytule lub autorze</summary>
@@ -85,4 +92,4 @@
     <button type="button" id="closeCover" aria-label="Zamknij podgląd" autofocus>×</button>
   </div>
 </dialog>
-<script src="https://accounts.google.com/gsi/client" async defer></script><script src="covers.js?v=16.1" defer></script><script src="app.js?v=16.1" defer></script><script src="backup.js?v=7" defer></script><script src="bn-config.js?v=10" defer></script><script src="quick-entry.js?v=16.1" defer></script></html>
+<script src="https://accounts.google.com/gsi/client" async defer></script><script src="covers.js?v=16.2" defer></script><script src="app.js?v=16.2" defer></script><script src="backup.js?v=7" defer></script><script src="bn-config.js?v=10" defer></script><script src="quick-entry.js?v=16.2" defer></script></html>

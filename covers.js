@@ -313,7 +313,7 @@ const covers = (() => {
   }
   // Dynamic Links uses JSONP. Isolate that script from the catalogue and OAuth
   // token in a sandbox without same-origin access. Only accept the requested ISBN.
-  function googleCover(code,signal) {
+  function googleRecord(code,signal) {
     const keys=isbnNumbers(code).map(n=>'ISBN:'+n);
     const params=new URLSearchParams({bibkeys:keys.join(','),jscmd:'viewapi',callback:'bookInfo'});
     return new Promise(resolve=>{
@@ -322,13 +322,11 @@ const covers = (() => {
       frame.setAttribute('sandbox','allow-scripts');
       frame.referrerPolicy='no-referrer';
       const timeout=setTimeout(cancel,5500);
-      let img;
       function finish(value) {
         clearTimeout(timeout);
         signal.removeEventListener('abort',cancel);
         window.removeEventListener('message',receive);
         frame.remove();
-        if (img) img.onload=img.onerror=null;
         resolve(value);
       }
       function cancel() { finish(undefined); }
@@ -336,17 +334,23 @@ const covers = (() => {
         if (event.source!==frame.contentWindow || event.origin!=='null') return;
         window.removeEventListener('message',receive);
         const data=event.data;
-        if (!data || typeof data!=='object') return cancel();
-        const match=keys.map(k=>data[k]).find(row=>row && keys.includes(row.bib_key) && googlePage(row.thumbnail_url));
-        if (!match) return finish(null);
-        img=new Image();
-        img.referrerPolicy='no-referrer';
-        img.onerror=cancel;
-        img.onload=()=>{
-          const {naturalWidth:w,naturalHeight:h}=img;
-          finish(w>=35 && h>=45 ? {name:'Google Books',url:img.src,w,h} : null);
-        };
-        img.src=match.thumbnail_url;
+        if (!data || typeof data!=='object' || Array.isArray(data)) return cancel();
+        // An exact ISBN can identify a book even when no thumbnail exists.
+        for (const key of keys) {
+          const row=data[key];
+          if (row?.bib_key!==key) continue;
+          let page='',thumbnail='';
+          try {
+            const url=new URL(row.info_url);
+            const id=url.searchParams.get('id') || '';
+            if (url.hostname==='books.google.com' && url.pathname==='/books' && /^[\w-]{1,60}$/.test(id))
+              page='https://books.google.com/books?id='+id+'&source=gbs_ViewAPI';
+          } catch { /* Some entries have just a cover URL. */ }
+          const coverPage=googlePage(row.thumbnail_url);
+          if (coverPage && (!page || coverPage===page)) thumbnail=row.thumbnail_url;
+          if (page || coverPage) return finish({page:page || coverPage,thumbnail});
+        }
+        finish(Object.keys(data).length ? undefined : null);
       }
       window.addEventListener('message',receive);
       signal.addEventListener('abort',cancel,{once:true});
@@ -355,6 +359,39 @@ const covers = (() => {
         '<script src="https://books.google.com/books?'+params+'" onerror="bookInfo(null)"></script>';
       document.body.append(frame);
     });
+  }
+  async function googleCover(record,signal) {
+    const entry=await record;
+    if (signal.aborted || entry===undefined) return undefined;
+    if (!entry?.thumbnail) return null;
+    return new Promise(resolve=>{
+      const img=new Image();
+      function finish(value) {
+        signal.removeEventListener('abort',cancel);
+        img.onload=img.onerror=null;
+        resolve(value);
+      }
+      function cancel() { finish(undefined); }
+      signal.addEventListener('abort',cancel,{once:true});
+      img.referrerPolicy='no-referrer';
+      img.onerror=cancel;
+      img.onload=()=>{
+        const {naturalWidth:w,naturalHeight:h}=img;
+        finish(w>=35 && h>=45 ? {name:'Google Books',url:img.src,w,h} : null);
+      };
+      img.src=entry.thumbnail;
+    });
+  }
+  function editionRecord(code,signal) {
+    // Reuse the scanner's prefetch but also support editing a book with a photo.
+    if (source || removed || original?.cover || original?.thumbnail) return googleRecord(code,signal);
+    // A deliberate retry should also recheck a failed Dynamic Links request.
+    if (lookup?.code===code) {
+      lookup.controller.abort();
+      lookup=null;
+    }
+    prepare(code);
+    return lookup.record;
   }
   const choiceUrls=[];
   function link(label,url) {
@@ -447,9 +484,12 @@ const covers = (() => {
     lookup?.controller.abort();
     const controller=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),9000);
-    const result=Promise.all([fetchCover,googleCover].map(fn=>
-      fn(code,controller.signal).catch(()=>undefined))).finally(()=>clearTimeout(timeout));
-    lookup={code,controller,result};
+    const record=googleRecord(code,controller.signal).catch(()=>undefined);
+    const result=Promise.all([
+      fetchCover(code,controller.signal).catch(()=>undefined),
+      googleCover(record,controller.signal).catch(()=>undefined)
+    ]).finally(()=>clearTimeout(timeout));
+    lookup={code,controller,result,record};
     return result;
   }
   function stopLookup() {
@@ -583,7 +623,7 @@ const covers = (() => {
     book.cover=removed ? '' : uploaded;
     book.thumbnail='';
   }
-  return {init,prepare,isbnChanged,syncButton,isPending:()=>pending,reset,show,clear,apply,addLink,updatePanel,logout(){
+  return {init,editionRecord,isbnChanged,syncButton,isPending:()=>pending,reset,show,clear,apply,addLink,updatePanel,logout(){
     cache.clear();
     el('folderLink').hidden=true;
     el('folderLink').removeAttribute('href');
