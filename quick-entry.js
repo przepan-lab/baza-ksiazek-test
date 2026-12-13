@@ -32,7 +32,7 @@ function clearLookup() {
   el('googleEdition').removeAttribute('href');
   el('sourceErrors').textContent='';
 }
-function startScan(series) {
+function startScan(series,byCover=false) {
   stopCamera(); clearLookup();
   setSeries(series);
   repeatCamera=false;
@@ -41,10 +41,12 @@ function startScan(series) {
   el('scanMsg').textContent=series?'Po zapisaniu pozycji możesz zeskanować następną.':'';
   el('barcodePhoto').value='';
   scanDialog.showModal();
-  el('cameraBtn').focus();
+  if (byCover) coverReader.open();
+  else el('cameraBtn').focus();
 }
 function dismissScan() {
   stopCamera(); clearLookup();
+  coverReader.reset();
   scanDialog.close();
 }
 function finishScan() { setSeries(false); dismissScan(); }
@@ -55,7 +57,9 @@ scanDialog.oncancel=e=>{e.preventDefault();finishScan();};
 document.addEventListener('book-form-reset',()=>{setSeries(false); if(scanDialog.open) dismissScan();});
 window.addEventListener('pagehide',stopCamera);
 function useEdition(code,book={},other=false) {
+  const photo=coverReader.selected();
   dismissScan();
+  if (photo) covers.attach(photo);
   if (code) { el('isbn').value=code; covers.isbnChanged(); }
   for (const [id,value] of Object.entries(book)) {
     if (value && !el(id).value.trim()) el(id).value=value;
@@ -98,7 +102,7 @@ el('otherSearch').onsubmit=async e=>{
   e.preventDefault();
   resetOtherResults();
   const code=isbn13(el('scanCode').value);
-  if (!code) return;
+  if (!code && el('ocrPanel').hidden) return;
   const query=new URLSearchParams();
   const title=el('otherTitle').value.trim(), author=el('otherAuthor').value.trim();
   if (title) query.set('title',title);
@@ -110,7 +114,7 @@ el('otherSearch').onsubmit=async e=>{
   }
   const controller=otherLookup=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),10000);
-  msg.textContent='Szukam innych wydań w Bibliotece Narodowej…';
+  msg.textContent='Szukam w Bibliotece Narodowej…';
   try {
     const url=bnProxyUrl ? bnProxyUrl+'/search?'+query : 'https://data.bn.org.pl/api/bibs.json?'+query+'&limit=20';
     const response=await fetch(url,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});
@@ -128,7 +132,7 @@ el('otherSearch').onsubmit=async e=>{
       const key=JSON.stringify([label,detail]);
       if (seen.has(key)) continue;
       seen.add(key);
-      const button=action(label,()=>useEdition(code,book,true));
+      const button=action(label,()=>useEdition(code,book,Boolean(code)));
       const info=document.createElement('small');
       info.textContent=detail;
       button.append(info);
@@ -136,10 +140,11 @@ el('otherSearch').onsubmit=async e=>{
     }
     results.sort((a,b)=>Number(b.match)-Number(a.match));
     el('otherResults').replaceChildren(...results.map(r=>r.button));
-    msg.textContent=results.length ? 'Wybierz opis. Zachowamy Twój ISBN '+code+'. Sprawdź rok i wydawnictwo przed zapisem.' :
+    msg.textContent=results.length ? (code ? 'Wybierz opis. Zachowamy Twój ISBN '+code+'. Sprawdź rok i wydawnictwo przed zapisem.' :
+      'Wybierz wydanie do sprawdzenia. Numer ISBN pozostanie pusty.') :
       'Brak wyników w BN. Spróbuj krótszego tytułu lub samego nazwiska.';
   } catch {
-    if (controller===otherLookup) msg.textContent='Nie udało się pobrać wyników z BN. Spróbuj ponownie lub użyj samego ISBN.';
+    if (controller===otherLookup) msg.textContent='Nie udało się pobrać wyników z BN. Spróbuj ponownie lub wpisz dane ręcznie.';
   } finally {clearTimeout(timeout);}
 };
 async function findEdition(code) {

@@ -560,7 +560,9 @@ const covers = (() => {
   async function select(input) {
     const file=input.files[0];
     input.value='';
-    if (!file) return;
+    if (file) return attach(file);
+  }
+  async function attach(file) {
     reset(original);
     const current=generation;
     source=URL.createObjectURL(file);
@@ -623,7 +625,10 @@ const covers = (() => {
     book.cover=removed ? '' : uploaded;
     book.thumbnail='';
   }
-  return {init,editionRecord,isbnChanged,syncButton,isPending:()=>pending,reset,show,clear,apply,addLink,updatePanel,logout(){
+  return {init,attach,
+    currentPhoto:()=>source && !candidate && editor ? editor.jpeg() : null,
+    hasCover:()=>Boolean(source || original?.cover || original?.thumbnail),
+    editionRecord,isbnChanged,syncButton,isPending:()=>pending,reset,show,clear,apply,addLink,updatePanel,logout(){
     cache.clear();
     el('folderLink').hidden=true;
     el('folderLink').removeAttribute('href');
