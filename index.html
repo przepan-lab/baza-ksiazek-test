@@ -16,9 +16,11 @@
 #ocrProgress{display:flex;align-items:center;gap:.8rem}
 #ocrImage{max-width:24%;max-height:7rem;object-fit:contain}
 .ocrHint,#ocrProgress,#ocrKeepRow{font-size:.875rem}
-#ocrKeep{display:inline;width:auto;accent-color:#90472d}
+#autoBN,#ocrKeep{display:inline;width:auto;accent-color:#90472d}
 #ocrLines{display:flex;gap:.4rem;flex-wrap:wrap;margin:.6rem 0}
 #ocrLines button,#ocrSwap{font-size:.875rem;background:#fff;color:#803d26;margin:0;padding:.5rem;overflow-wrap:anywhere}
+#aiInfo,#aiDetails{margin:.5rem 0;overflow-wrap:anywhere}
+#comparison button,#reread,#aiLogout{background:white;color:#803d26;overflow-wrap:anywhere;width:100%;margin:.3rem 0;text-align:left}
 #applyText{margin-bottom:.5rem}
 </style><link rel="stylesheet" href="covers.css?v=17"><main><small>Wersja testowa</small><h1>Baza książek</h1>
 <details id="settings"><summary>Ustawienia połączenia Google</summary><label>Identyfikator klienta Google OAuth<input id="client" placeholder="…apps.googleusercontent.com" autocomplete="off"></label></details>
@@ -82,12 +84,21 @@
 <div id="editions"></div>
 <button type="button" id="scanCover">Rozpoznaj okładkę</button></div>
 <div id="ocrPanel" hidden>
+<label>Odczyt okładki<select id="readMode">
+<option value="local">Tylko OCR na urządzeniu</option>
+<option value="auto">Automatycznie — OCR, potem AI w razie potrzeby</option>
+<option value="ai">Zawsze AI — Gemini</option>
+</select></label>
+<div class="ocrHint" id="aiInfo"></div><div id="aiLogin" hidden></div>
+<button type="button" id="aiLogout" hidden>Wyloguj z AI</button>
 <div class="scan-actions"><button id="ocrCamera">Zrób zdjęcie</button><button id="ocrFile">Pobierz z pliku</button></div>
 <input hidden id="ocrCapture" type="file" accept="image/*" capture="environment">
 <input hidden id="ocrUpload" type="file" accept="image/*">
-<p class="ocrHint">Tekst odczytamy na urządzeniu. Po kliknięciu „Szukaj w BN” wyślemy tylko tytuł i autora.</p>
+<label class="ocrHint"><input type="checkbox" id="autoBN"> Po odczycie wyszukaj w BN (wyślij tylko tytuł i autora)</label>
 <div id="ocrProgress"><img id="ocrImage" alt="Wybrana okładka" hidden><span id="ocrStatus" role="status"></span></div>
 <label id="ocrKeepRow" hidden><input type="checkbox" id="ocrKeep"> Użyj zdjęcia jako okładki</label>
+<button type="button" id="reread" hidden>Odczytaj ponownie w wybranym trybie</button>
+<div id="comparison" hidden></div><div id="aiDetails" class="ocrHint"></div>
 <div id="ocrLines"></div>
 <button id="ocrSwap" hidden>Zamień tytuł z autorem</button>
 </div>
@@ -111,4 +122,4 @@
     <button type="button" id="closeCover" aria-label="Zamknij podgląd" autofocus>×</button>
   </div>
 </dialog>
-<script src="https://accounts.google.com/gsi/client" async defer></script><script src="covers.js?v=17.1" defer></script><script src="app.js?v=18" defer></script><script src="backup.js?v=7" defer></script><script src="bn-config.js?v=10" defer></script><script src="quick-entry.js?v=18" defer></script><script src="cover-ocr.js?v=18" defer></script></html>
+<script src="https://accounts.google.com/gsi/client" async defer></script><script src="covers.js?v=17.1" defer></script><script src="app.js?v=19" defer></script><script src="backup.js?v=7" defer></script><script src="bn-config.js?v=10" defer></script><script src="quick-entry.js?v=18" defer></script><script src="cover-ai.js?v=19" defer></script><script src="cover-ocr.js?v=19" defer></script></html>

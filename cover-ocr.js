@@ -1,8 +1,19 @@
 'use strict';
-// OCR runs on the device. Only the editable search fields go to BN, on submit.
+// Local by default. AI requires an explicit mode and a separate Google ID token.
 const coverReader=(()=>{
   let workerPromise, job=0, photo, url, target, progress, idleTimer;
+  let original,extra={},results=new Map();
+  function clearResults() {
+    coverAI.cancel();
+    original=null;
+    extra={};
+    results.clear();
+    el('reread').hidden=el('comparison').hidden=true;
+    el('comparison').replaceChildren();
+    el('aiDetails').textContent='';
+  }
   function reset() {
+    clearResults();
     job++;
     if (progress) releaseWorker();
     progress=null;
@@ -54,7 +65,23 @@ const coverReader=(()=>{
       },errorHandler:()=>{}
     });
   }
-  function suggest(result) {
+  function suggest(result,notice='') {
+    results.set(result.ai?'Gemini':'OCR',result);
+    const panel=el('comparison');
+    panel.replaceChildren();
+    panel.hidden=results.size<2;
+    for(const [label,item] of results) {
+      panel.append(action(label+' — '+[item.title,item.author].filter(Boolean).join(' · '),()=>{
+        el('otherTitle').value=item.title;
+        el('otherAuthor').value=item.author;
+        resetOtherResults();
+        suggest(item);
+      }));
+    }
+    extra=result.extra||{};
+    const labels={'media-publisher':'Wydawnictwo',year:'Rok',category:'Proponowana kategoria',notes:'Notatki'};
+    el('aiDetails').textContent=Object.entries(extra).filter(([,v])=>v).map(([k,v])=>labels[k]+' — '+v).join(' · ');
+    el('ocrLines').replaceChildren();
     for (const {text} of result.lines) {
       const button=action(text,()=>{
         target.value=text.slice(0,160);
@@ -63,15 +90,27 @@ const coverReader=(()=>{
       });
       el('ocrLines').append(button);
     }
-    el('ocrSwap').hidden=!result.lines.length;
+    el('ocrSwap').hidden=!result.title && !result.author;
     if (el('otherTitle').value || el('otherAuthor').value) resetOtherResults();
     if (!el('otherTitle').value) el('otherTitle').value=result.title;
     if (!el('otherAuthor').value) el('otherAuthor').value=result.author;
-    el('ocrStatus').textContent=result.lines.length ?
+    el('ocrStatus').textContent=notice+(result.ai?'Gemini — sprawdź odczytane dane przed użyciem.':result.lines.length ?
       'Sprawdź tytuł i autora. Aby zastąpić tekst, wybierz pole, a potem odczytany wiersz.' :
-      'Nie odczytano tekstu. Spróbuj innego zdjęcia lub wpisz tytuł ręcznie.';
+      'Nie odczytano tekstu. Spróbuj innego zdjęcia lub wpisz tytuł ręcznie.');
   }
-  async function read(input,fromEditor=false) {
+  function autoSearch() {
+    if (el('autoBN').checked && el('otherTitle').value.trim()) el('otherSearch').requestSubmit();
+  }
+  el('reread').onclick=()=>{if(original) read(original.file,original.fromEditor,true);};
+  async function read(input,fromEditor=false,retry=false) {
+    const mode=el('readMode').value;
+    if (!retry) clearResults();
+    else coverAI.cancel();
+    const keep=retry?el('ocrKeep').checked:!covers.hasCover();
+    el('reread').hidden=true;
+    el('comparison').hidden=true;
+    el('aiDetails').textContent='';
+    extra={};
     if (progress) releaseWorker();
     progress=null;
     const current=++job;
@@ -88,6 +127,7 @@ const coverReader=(()=>{
     try {
       const file=await input;
       if (job!==current) return;
+      original={file,fromEditor};
       const {sourceImage,prepare,linesFrom,analyse,retryRegions}=await import('./ocr-analysis.js?v=18');
       if (job!==current) return;
       el('ocrImage').src=url=URL.createObjectURL(file);
@@ -95,14 +135,37 @@ const coverReader=(()=>{
       if (!fromEditor) {
         photo=file;
         el('ocrKeepRow').hidden=false;
-        el('ocrKeep').checked=!covers.hasCover();
+        el('ocrKeep').checked=keep;
       }
+      const image=await sourceImage(url,fromEditor);
+      if (current!==job) return;
+      async function ai() {
+        if (el('readMode').value!==mode) {
+          if (partial) suggest(partial);
+          else el('ocrStatus').textContent='Tryb zmieniony. Ponów odczyt.';
+          return;
+        }
+        el('ocrStatus').textContent='Gemini analizuje okładkę…';
+        try {
+          const result=await coverAI.analyse(image);
+          if (current!==job) return;
+          if (partial) results.set('OCR',partial);
+          suggest(result);
+          autoSearch();
+        } catch (e) {
+          if (current!==job) return;
+          const msg=e instanceof TypeError || e.name==='AbortError'?'Brak połączenia z AI.':e.message;
+          const fallback=partial || results.get('OCR');
+          if (fallback) suggest(fallback,msg+' Pokazuję OCR. ');
+          else el('ocrStatus').textContent=msg+' Możesz wybrać lokalny OCR i ponowić odczyt.';
+        }
+      }
+      if (mode==='ai') return await ai();
       clearTimeout(idleTimer);
       el('ocrStatus').textContent='Uruchamiam odczyt tekstu. Pierwsze uruchomienie może chwilę potrwać.';
       progress=n=>{if(job===current) el('ocrStatus').textContent='Odczytuję tekst… '+n+'%';};
       workerPromise ||= engine();
-      const imageUrl=url;
-      const recognition=Promise.all([workerPromise,sourceImage(imageUrl,fromEditor)]).then(async ([worker,image])=>{
+      const recognition=workerPromise.then(async worker=>{
         const lines=[];
         let pass=0,result;
         async function run(box) {
@@ -117,14 +180,24 @@ const coverReader=(()=>{
         }
         await run([0,0,1,1]);
         if (!result || current!==job) return;
+        if (mode==='auto') return result;
         for (const box of retryRegions(result)) {
           if (current!==job || result.strong) break;
           try { await run(box); } catch { break; }
         }
         return result;
       });
-      const result=await Promise.race([recognition,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error()),45000);})]);
-      if (current===job) suggest(result);
+      try {
+        await Promise.race([recognition,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error()),45000);})]);
+      } catch {
+        if (current!==job) return;
+        releaseWorker();
+        if (!partial && mode!=='auto') throw Error();
+      }
+      if (current!==job) return;
+      progress=null;
+      if (mode==='auto' && !partial?.strong) await ai();
+      else { suggest(partial);autoSearch(); }
     } catch {
       if (current!==job) return;
       releaseWorker();
@@ -134,6 +207,7 @@ const coverReader=(()=>{
       clearTimeout(timer);
       if (current===job) {
         progress=null;
+        el('reread').hidden=!original;
         idleTimer=setTimeout(releaseWorker,90000);
       }
     }
@@ -155,7 +229,7 @@ const coverReader=(()=>{
     resetOtherResults();
   };
   el('applyText').onclick=()=>useEdition(isbn13(el('scanCode').value),{
-    titleInput:el('otherTitle').value.trim(),author:el('otherAuthor').value.split(';').map(s=>s.trim()).filter(Boolean).join('\n')
+    ...extra,titleInput:el('otherTitle').value.trim(),author:el('otherAuthor').value.split(';').map(s=>s.trim()).filter(Boolean).join('\n')
   });
   return {open,reset,selected};
 })();
