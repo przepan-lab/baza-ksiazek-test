@@ -48,7 +48,30 @@ const coverAI=(()=>{
       }
       if (res.status===429) throw Error('Osiągnięto limit Gemini. Spróbuj później.');
       if ([503,404].includes(res.status)) throw Error('Usługa AI wymaga konfiguracji Cloudflare.');
-      if (!res.ok) throw Error('Gemini nie odpowiedziało prawidłowo. Sprawdź konfigurację.');
+      if (!res.ok) {
+        const {code}=await res.json().catch(()=>({})) || {};
+        const messages=new Map(Object.entries({
+          KEY:'Sprawdź klucz Gemini w Cloudflare i jego ważność w AI Studio.',
+          RESTRICTION:'Ograniczenia klucza blokują wywołanie z Cloudflare.',
+          DISABLED:'Sprawdź, czy w projekcie klucza włączono Generative Language API.',
+          REGION:'Google zgłasza ograniczenie regionalne dla tego żądania.',
+          BILLING:'Google zgłasza problem z rozliczeniami. Sprawdź dostępny plan w AI Studio.',
+          MODEL:'Wybrany model jest niedostępny dla tego wywołania.',
+          PERMISSION:'Google odmówiło projektowi dostępu do Gemini.',
+          REQUEST:'Google odrzuciło format żądania. Sprawdź wersję Workera.',
+          NETWORK:'Worker nie mógł połączyć się z Gemini.',
+          TIMEOUT:'Upłynął czas oczekiwania na Gemini. Spróbuj ponownie.',
+          IMAGE:'Nie udało się przygotować obrazu w Cloudflare.',
+          EMPTY:'Gemini nie przesłało treści odpowiedzi.',
+          BLOCKED:'Google zablokowało odczyt tego zdjęcia.',
+          TRUNCATED:'Odpowiedź Gemini została przerwana.',
+          FORMAT:'Gemini zwróciło nieczytelne dane.'
+        }));
+        if (messages.has(code)) throw Error(messages.get(code)+' ('+code+')');
+        if (/^GOOGLE_\d{3}$/.test(code)) throw Error('Błąd usługi Gemini ('+code+').');
+        if ([413,415].includes(res.status)) throw Error('Sprawdź rozmiar i format zdjęcia.');
+        throw Error('Błąd odczytu AI (HTTP '+res.status+'). Sprawdź wersję Workera.');
+      }
       const data=await res.json();
       const author=data.authors.join('; ').slice(0,160);
       if (!data.title && !author) throw Error('Gemini nie rozpoznało tytułu ani autora.');
