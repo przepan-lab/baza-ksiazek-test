@@ -443,12 +443,40 @@ export function imageSample(image) {
 
 export function detectCorners(sample) {
   if (!sample) return null;
+  const first = detectOutline(sample);
+  if (first !== null) return first || null;
+
+  // Average small texture and noise away. At half scale a straight edge
+  // between two angle bins also stays closer to the voting line.
+  const { width, height, data } = sample;
+  const w = Math.floor(width / 2), h = Math.floor(height / 2);
+  if (Math.min(w, h) < 70) return null;
+  const pixels = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = 8 * (y * width + x), j = i + 4 * width;
+      for (let c = 0; c < 3; c++)
+        pixels[4 * (y * w + x) + c] =
+          (data[i+c] + data[i+c+4] + data[j+c] + data[j+c+4]) / 4;
+    }
+  const retry = detectOutline({ width: w, height: h, data: pixels });
+  if (!retry) return null;
+  const points = retry.map(([x,y]) => [x * 2 * w / width, y * 2 * h / height]);
+  // Reject internal artwork: only retry for a large, central cover.
+  return points.every(([x,y], i) =>
+    (i === 0 || i === 3 ? x : 1-x) < 0.3 && (i < 2 ? y : 1-y) < 0.3
+  ) ? points : null;
+}
+
+// false indicates conflicting candidates. Do not retry an ambiguous crop.
+function detectOutline(sample) {
   const { data: pixels, width: w, height: h } = sample;
   const outline = silhouette(pixels, w, h);
-  if (outline)
-    return outline.ambiguous
-      ? null
-      : fitOutline(outline.quad, pixels, w, h, outline.boundary);
+  if (outline?.ambiguous) return false;
+  if (outline) {
+    const fitted = fitOutline(outline.quad, pixels, w, h, outline.boundary);
+    return fitted;
+  }
   const lines = findLines(pixels, w, h),
     pairs = [];
   for (let i = 0; i < lines.length; i++)
@@ -533,7 +561,7 @@ export function detectCorners(sample) {
     best.score - runner.score < 0.026 &&
     best.normalized.some((p, i) => length(p, runner.normalized[i]) > 0.15)
   )
-    return null;
+    return false;
   const quad = best.normalized.map(([x, y]) => [x * w, y * h]);
   return fitOutline(quad, pixels, w, h);
 }

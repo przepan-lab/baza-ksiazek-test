@@ -4,7 +4,7 @@ import {
   straighten,
   validCorners,
   wholePhoto,
-} from "./cover-geometry.js";
+} from "./cover-geometry.js?v=17.1";
 
 const cornersPL = ["Lewy górny", "Prawy górny", "Prawy dolny", "Lewy dolny"];
 function contain(canvas, source) {
@@ -75,7 +75,7 @@ export function coverPerspective(panel, change) {
     if (!sample || typeof Worker !== "function") return detectCorners(sample);
     let worker;
     try {
-      worker = new Worker(new URL("./cover-edge-worker.js", import.meta.url), {
+      worker = new Worker(new URL("./cover-edge-worker.js?v=17.1", import.meta.url), {
         type: "module",
       });
       return await new Promise((resolve, reject) => {

@@ -573,7 +573,7 @@ const covers = (() => {
     clear(el('oldCover'));
     el('oldCover').replaceChildren();
     try {
-      const {coverPerspective}=await import('./cover-perspective.js');
+      const {coverPerspective}=await import('./cover-perspective.js?v=17.1');
       if (current!==generation) return;
       editor ||= coverPerspective(el('framing'),changed);
       editor.load(source);
