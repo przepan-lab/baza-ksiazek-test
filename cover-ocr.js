@@ -32,7 +32,7 @@ const coverReader=(()=>{
     el('otherSearch').querySelector('button').textContent='Szukaj w BN';
     target=el('otherTitle');
     target.value=el('titleInput').value.slice(0,160);
-    el('otherAuthor').value=el('author').value.split('\n')[0].slice(0,160);
+    el('otherAuthor').value=el('author').value.split('\n').join('; ').slice(0,160);
     scanDialog.scrollTop=0;
     el('ocrCamera').focus();
     const current=covers.currentPhoto();
@@ -54,55 +54,6 @@ const coverReader=(()=>{
       },errorHandler:()=>{}
     });
   }
-  async function prepare(file) {
-    const bitmap=await createImageBitmap(file);
-    try {
-      const canvas=document.createElement('canvas');
-      const scale=Math.min(2,1600/Math.max(bitmap.width,bitmap.height));
-      canvas.width=Math.max(1,Math.round(bitmap.width*scale));
-      canvas.height=Math.max(1,Math.round(bitmap.height*scale));
-      const ctx=canvas.getContext('2d',{willReadFrequently:true});
-      ctx.fillStyle='#fff';
-      ctx.fillRect(0,0,canvas.width,canvas.height);
-      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
-      const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
-      const data=pixels.data;
-      let sum=0;
-      for(let i=0;i<data.length;i+=4) {
-        data[i]=.299*data[i]+.587*data[i+1]+.114*data[i+2];
-        sum+=data[i];
-      }
-      const dark=sum/(data.length/4)<115;
-      for(let i=0;i<data.length;i+=4) {
-        const value=dark ? 255-data[i] : data[i];
-        data[i]=data[i+1]=data[i+2]=(value-128)*1.3+128;
-      }
-      ctx.putImageData(pixels,0,0);
-      return canvas;
-    } finally { bitmap.close(); }
-  }
-  // Estimate the title by type size, keeping adjacent lines of a similar size.
-  // Skip common publisher and preface credits when suggesting names.
-  function parseLines(tsv) {
-    const rows=new Map();
-    for (const row of tsv.split('\n')) {
-      const c=row.split('\t');
-      if (c[0]!=='5' || Number(c[10])<32 || !c[11]?.trim()) continue;
-      const key=c.slice(1,5).join('.');
-      const line=rows.get(key) || {text:'',height:0,y:Number(c[7])};
-      line.text+=(line.text?' ':'')+c[11].trim();
-      line.height=Math.max(line.height,Number(c[9]));
-      rows.set(key,line);
-    }
-    const lines=[...rows.values()].filter(l=>/\p{L}.*\p{L}/u.test(l.text) && l.height>=10)
-      .sort((a,b)=>a.y-b.y).slice(0,14);
-    const usable=lines.filter(l=>!/(wydawnictw|wstęp|przekład|tłumacz|ilustrac|przedmow|www\.|^abp\b)/iu.test(l.text));
-    const largest=usable.reduce((best,l)=>!best || l.height>best.height ? l : best,null);
-    if (!largest) return {lines,title:'',author:''};
-    const titles=usable.filter(l=>l.height>=largest.height*.72 && Math.abs(l.y-largest.y)<largest.height*4);
-    const person=usable.find(l=>!titles.includes(l) && /^[\p{Lu}][\p{L}.'’-]+(?:\s+[\p{Lu}][\p{L}.'’-]+){1,3}$/u.test(l.text));
-    return {lines,title:titles.map(l=>l.text).join(' ').slice(0,160),author:person?.text || ''};
-  }
   function suggest(result) {
     for (const {text} of result.lines) {
       const button=action(text,()=>{
@@ -121,6 +72,8 @@ const coverReader=(()=>{
       'Nie odczytano tekstu. Spróbuj innego zdjęcia lub wpisz tytuł ręcznie.';
   }
   async function read(input,fromEditor=false) {
+    if (progress) releaseWorker();
+    progress=null;
     const current=++job;
     target=el('otherTitle');
     resetOtherResults();
@@ -129,13 +82,13 @@ const coverReader=(()=>{
     if (url) URL.revokeObjectURL(url);
     photo=null;
     el('otherTitle').value=el('titleInput').value.slice(0,160);
-    el('otherAuthor').value=el('author').value.split('\n')[0].slice(0,160);
+    el('otherAuthor').value=el('author').value.split('\n').join('; ').slice(0,160);
     el('ocrStatus').textContent='Przygotowuję zdjęcie…';
-    let timer;
+    let timer,partial;
     try {
       const file=await input;
       if (job!==current) return;
-      const canvas=await prepare(file);
+      const {sourceImage,prepare,linesFrom,analyse,retryRegions}=await import('./ocr-analysis.js?v=18');
       if (job!==current) return;
       el('ocrImage').src=url=URL.createObjectURL(file);
       el('ocrImage').hidden=false;
@@ -148,14 +101,34 @@ const coverReader=(()=>{
       el('ocrStatus').textContent='Uruchamiam odczyt tekstu. Pierwsze uruchomienie może chwilę potrwać.';
       progress=n=>{if(job===current) el('ocrStatus').textContent='Odczytuję tekst… '+n+'%';};
       workerPromise ||= engine();
-      const recognition=workerPromise.then(worker=>{
-        if (current===job) return worker.recognize(canvas,{tessedit_pageseg_mode:'11'},{tsv:true});
+      const imageUrl=url;
+      const recognition=Promise.all([workerPromise,sourceImage(imageUrl,fromEditor)]).then(async ([worker,image])=>{
+        const lines=[];
+        let pass=0,result;
+        async function run(box) {
+          if (current!==job) return;
+          const canvas=prepare(image,box,pass++>0);
+          const label=pass===1?'Odczytuję tekst':'Sprawdzam fragment okładki';
+          progress=n=>{if(job===current) el('ocrStatus').textContent=label+'… '+n+'%';};
+          progress(0);
+          const {data}=await worker.recognize(canvas,{tessedit_pageseg_mode:'11'},{tsv:true});
+          lines.push(...linesFrom(data.tsv,canvas,box));
+          partial=result=analyse(lines);
+        }
+        await run([0,0,1,1]);
+        if (!result || current!==job) return;
+        for (const box of retryRegions(result)) {
+          if (current!==job || result.strong) break;
+          try { await run(box); } catch { break; }
+        }
+        return result;
       });
       const result=await Promise.race([recognition,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error()),45000);})]);
-      if (current===job) suggest(parseLines(result.data.tsv));
+      if (current===job) suggest(result);
     } catch {
       if (current!==job) return;
       releaseWorker();
+      if (partial?.lines.length) { suggest(partial); return; }
       el('ocrStatus').textContent='Nie udało się odczytać zdjęcia. Spróbuj ponownie lub wpisz dane ręcznie.';
     } finally {
       clearTimeout(timer);
@@ -182,7 +155,7 @@ const coverReader=(()=>{
     resetOtherResults();
   };
   el('applyText').onclick=()=>useEdition(isbn13(el('scanCode').value),{
-    titleInput:el('otherTitle').value.trim(),author:el('otherAuthor').value.trim()
+    titleInput:el('otherTitle').value.trim(),author:el('otherAuthor').value.split(';').map(s=>s.trim()).filter(Boolean).join('\n')
   });
   return {open,reset,selected};
 })();

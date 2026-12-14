@@ -97,6 +97,13 @@ function resetOtherResults() {
   el('otherResults').replaceChildren();
   el('otherMsg').textContent='';
 }
+// Allow one missing, extra or misread character when ranking BN suggestions.
+function oneOcrError(a,b) {
+  if (a.length<4 || Math.abs(a.length-b.length)>1) return false;
+  let i=0;
+  while (i<a.length && a[i]===b[i]) i++;
+  return a.slice(i+Number(a.length>=b.length))===b.slice(i+Number(b.length>=a.length));
+}
 el('otherSearch').oninput=resetOtherResults;
 el('otherSearch').onsubmit=async e=>{
   e.preventDefault();
@@ -106,7 +113,8 @@ el('otherSearch').onsubmit=async e=>{
   const query=new URLSearchParams();
   const title=el('otherTitle').value.trim(), author=el('otherAuthor').value.trim();
   if (title) query.set('title',title);
-  if (author) query.set('author',author);
+  const ocr=!el('ocrPanel').hidden;
+  if (author) query.set('author',ocr?author.split(';')[0].trim():author);
   const msg=el('otherMsg');
   if (!query.size) {
     msg.textContent='Wpisz tytuł lub nazwisko autora.';
@@ -116,18 +124,33 @@ el('otherSearch').onsubmit=async e=>{
   const timeout=setTimeout(()=>controller.abort(),10000);
   msg.textContent='Szukam w Bibliotece Narodowej…';
   try {
-    const url=bnProxyUrl ? bnProxyUrl+'/search?'+query : 'https://data.bn.org.pl/api/bibs.json?'+query+'&limit=20';
-    const response=await fetch(url,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});
-    if (!response.ok) throw Error();
-    const data=await response.json();
-    if (controller!==otherLookup) return;
-    if (!Array.isArray(data.bibs)) throw Error();
+    const attempts=[query];
+    if (ocr && title) {
+      if (author) attempts.push(new URLSearchParams({title}));
+      const keyword=title.split(/[^\p{L}]+/u).sort((a,b)=>b.length-a.length)[0];
+      if (keyword.length>=4 && keyword!==title) attempts.push(new URLSearchParams({title:keyword}));
+      const surname=query.get('author')?.split(/\s+/).pop();
+      if (surname?.length>=3) attempts.push(new URLSearchParams({author:surname}));
+    }
+    let data,broader=false;
+    for (const params of attempts) {
+      const url=bnProxyUrl ? bnProxyUrl+'/search?'+params : 'https://data.bn.org.pl/api/bibs.json?'+params+'&limit=20';
+      const response=await fetch(url,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+      if (!response.ok) throw Error();
+      data=await response.json();
+      if (controller!==otherLookup) return;
+      if (!Array.isArray(data.bibs)) throw Error();
+      broader=params!==query;
+      if (data.bibs.some(b=>!b.deleted)) break;
+    }
     const seen=new Set();
     const results=[];
     for (const b of data.bibs) {
       const book=fromBN({bibs:[b]},null);
       if (!book?.titleInput) continue;
-      const label=[book.titleInput,book.author].filter(Boolean).join(' — ');
+      if (ocr && author.includes(';') && (!book.author || fold(book.author)===fold(query.get('author'))))
+        book.author=author.split(';').map(s=>s.trim()).filter(Boolean).join('\n');
+      const label=[book.titleInput,book.author?.replaceAll('\n','; ')].filter(Boolean).join(' — ');
       const detail=[book['media-publisher'],book.year,b.isbnIssn && 'ISBN wydania '+b.isbnIssn].filter(Boolean).join(' · ');
       const key=JSON.stringify([label,detail]);
       if (seen.has(key)) continue;
@@ -136,13 +159,20 @@ el('otherSearch').onsubmit=async e=>{
       const info=document.createElement('small');
       info.textContent=detail;
       button.append(info);
-      results.push({button,match:title && fold(book.titleInput).startsWith(fold(title))});
+      const titleMatch=title && fold(book.titleInput).startsWith(fold(title));
+      const words=fold(title).split(/[^a-z0-9]+/).filter(w=>w.length>2);
+      const surname=fold(query.get('author') || '').split(/\s+/).pop();
+      const score=Number(!!titleMatch)*10+(ocr ? words.reduce((sum,w)=>sum+
+        (fold(book.titleInput).includes(w)?2:fold(book.titleInput).split(/[^a-z0-9]+/).some(t=>oneOcrError(w,t))?1:0),0)+
+        (surname && fold(book.author || '').includes(surname)?3:0) : 0);
+      results.push({button,match:score});
     }
     results.sort((a,b)=>Number(b.match)-Number(a.match));
     el('otherResults').replaceChildren(...results.map(r=>r.button));
     msg.textContent=results.length ? (code ? 'Wybierz opis. Zachowamy Twój ISBN '+code+'. Sprawdź rok i wydawnictwo przed zapisem.' :
       'Wybierz wydanie do sprawdzenia. Numer ISBN pozostanie pusty.') :
       'Brak wyników w BN. Spróbuj krótszego tytułu lub samego nazwiska.';
+    if (broader && results.length) msg.textContent='Wyniki przybliżone. Sprawdź tytuł i autora. '+msg.textContent;
   } catch {
     if (controller===otherLookup) msg.textContent='Nie udało się pobrać wyników z BN. Spróbuj ponownie lub wpisz dane ręcznie.';
   } finally {clearTimeout(timeout);}
