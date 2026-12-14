@@ -2,10 +2,11 @@
 const coverAI=(()=>{
   const mode=el('readMode'), login=el('aiLogin'), info=el('aiInfo');
   let credential='',controller,initialized=false;
+  let item=false;
   function showLogin() {
-    login.hidden=mode.value==='local'||!!credential;
-    info.textContent=mode.value==='local'?'Odczyt na tym urządzeniu.':
-      (mode.value==='auto'?'Przy niepewnym odczycie':'Przy każdym odczycie')+
+    login.hidden=(!item && mode.value==='local')||!!credential;
+    info.textContent=!item && mode.value==='local'?'Odczyt na tym urządzeniu.':
+      (!item && mode.value==='auto'?'Przy niepewnym odczycie':'Przy każdym odczycie')+
       ' zdjęcie trafi przez Cloudflare do Gemini. Mogą obowiązywać opłaty i limity API.'+
       (credential?'':' Potwierdź konto Google dla AI.');
     el('aiLogout').hidden=!credential;
@@ -25,7 +26,7 @@ const coverAI=(()=>{
   el('aiLogout').onclick=logout;
   mode.onchange=showLogin;
   showLogin();
-  async function analyse(image) {
+  async function analyse(image,object=false) {
     if (!credential) throw Error('Potwierdź konto Google dla AI i ponów odczyt.');
     const current=controller=new AbortController();
     const timer=setTimeout(()=>current.abort(),31000);
@@ -39,7 +40,7 @@ const coverAI=(()=>{
       ctx.drawImage(image,0,0,canvas.width,canvas.height);
       const body=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.84));
       if (!body || body.size>1600000) throw Error('Nie udało się zmniejszyć zdjęcia.');
-      const res=await fetch(bnProxyUrl+'/cover',{method:'POST',body,signal:current.signal,
+      const res=await fetch(bnProxyUrl+(object?'/item':'/cover'),{method:'POST',body,signal:current.signal,
         credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',
         headers:{Authorization:'Bearer '+credential,'Content-Type':'image/jpeg'}});
       if (res.status===401) {
@@ -73,6 +74,11 @@ const coverAI=(()=>{
         throw Error('Błąd odczytu AI (HTTP '+res.status+'). Sprawdź wersję Workera.');
       }
       const data=await res.json();
+      if (object) {
+        if (!data.name) throw Error('Nie rozpoznano przedmiotu. Spróbuj innego ujęcia lub wpisz dane ręcznie.');
+        return {titleInput:data.name,author:data.brand,'media-model':data.model,
+          category:data.category,'media-description':data.description};
+      }
       const author=data.authors.join('; ').slice(0,160);
       if (!data.title && !author) throw Error('Gemini nie rozpoznało tytułu ani autora.');
       return {title:data.title,author,lines:[],ai:true,extra:{
@@ -80,5 +86,5 @@ const coverAI=(()=>{
         notes:data.series?'Seria — '+data.series:''}};
     } finally {clearTimeout(timer);if(controller===current) controller=null;}
   }
-  return {cancel,logout,analyse};
+  return {cancel,logout,analyse,setItem(active){item=active;showLogin();}};
 })();

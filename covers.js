@@ -1,5 +1,6 @@
 'use strict';
 const covers = (() => {
+  let lastItem=false;
   let editor, original, source, uploaded, removed, generation=0;
   const cache=new Map();
   const privateId=/^appdata:([a-zA-Z0-9_-]+)$/;
@@ -128,7 +129,7 @@ const covers = (() => {
         if (!img.isConnected || !visible.has(img)) return;
         release(img);
         img.src=URL.createObjectURL(blob);
-        img.alt='Okładka';
+        img.alt='Zdjęcie';
       }).catch(()=>{img.alt='Brak podglądu';});
     }
   },{rootMargin:'180px'});
@@ -146,7 +147,7 @@ const covers = (() => {
     link.href=google || book.cover;
     link.target='_blank';
     link.rel='noopener noreferrer';
-    link.textContent=google ? 'Google Books' : 'Otwórz okładkę na Dysku Google';
+    link.textContent=google ? 'Google Books' : 'Otwórz zdjęcie na Dysku Google';
     const line=document.createElement('p');
     line.append(link);
     card.append(line);
@@ -244,7 +245,7 @@ const covers = (() => {
     return (img,title)=>{
       if (!img.naturalWidth || dialog.open) return;
       (img.closest("button") || img).focus({preventScroll:true});
-      image.alt='Okładka – '+title;
+      image.alt='Zdjęcie – '+title;
       image.src=img.src;
       dialog.showModal();
       fit();
@@ -255,7 +256,7 @@ const covers = (() => {
     img.tabIndex=0;
     img.setAttribute('role','button');
     img.setAttribute('aria-haspopup','dialog');
-    img.setAttribute('aria-label','Powiększ okładkę – '+title);
+    img.setAttribute('aria-label','Powiększ zdjęcie – '+title);
     img.onclick=e=>{
       e.preventDefault();
       e.stopPropagation();
@@ -275,7 +276,7 @@ const covers = (() => {
     if (!id && !google && !book?.thumbnail) return;
     const img=document.createElement('img');
     img.className='bookCover';
-    img.alt='Okładka';
+    img.alt='Zdjęcie';
     enableViewer(img,book.title);
     container.append(img);
     if (id) {
@@ -573,10 +574,11 @@ const covers = (() => {
     clear(el('oldCover'));
     el('oldCover').replaceChildren();
     try {
-      const {coverPerspective}=await import('./cover-perspective.js?v=17.1');
+      const {coverPerspective}=await import('./cover-perspective.js?v=19.2');
       if (current!==generation) return;
       editor ||= coverPerspective(el('framing'),changed);
-      editor.load(source);
+      lastItem=el('mediaType').value==='Inne';
+      editor.load(source,lastItem);
       el('coverInfo').textContent='Po zapisaniu zdjęcie trafi do folderu „'+coverPath+'” na Dysku Google.';
     } catch {
       if (current===generation) el('coverInfo').textContent='Nie udało się otworzyć edytora. Wybierz zdjęcie ponownie lub cofnij zmianę.';
@@ -586,7 +588,13 @@ const covers = (() => {
     openViewer=initViewer();
     el('isbn').addEventListener('input',()=>isbnChanged(450));
     el('mediaType').addEventListener('change',()=>{
+      const item=el('mediaType').value==='Inne';
       if (el('isbnRow').hidden && (pending || candidate)) reset(original);
+      else if (editor && source && !candidate && (item || lastItem)) {
+        changed();
+        editor.load(source,item);
+      }
+      lastItem=item;
       syncButton();
     });
     el('coverLookup').onclick=()=>{
@@ -606,7 +614,7 @@ const covers = (() => {
       el('oldCover').replaceChildren();
       el('removeCover').hidden=true;
       el('undoCover').hidden=false;
-      el('coverInfo').textContent='Po zapisie okładka zniknie z pozycji. Plik pozostanie na Dysku.';
+      el('coverInfo').textContent='Po zapisie zdjęcie zniknie z pozycji. Plik pozostanie na Dysku.';
     };
   }
   async function apply(book) {
@@ -625,7 +633,13 @@ const covers = (() => {
     book.cover=removed ? '' : uploaded;
     book.thumbnail='';
   }
+  function savedPhotoId() {
+    if (removed || source) return null;
+    return privateId.exec(original?.cover)?.[1] || driveId.exec(original?.cover)?.[1];
+  }
   return {init,attach,
+    hasPhoto:()=>Boolean((source && !candidate && editor) || savedPhotoId()),
+    itemPhoto:()=>savedPhotoId()?load(savedPhotoId()):editor?.jpeg(),
     currentPhoto:()=>source && !candidate && editor ? editor.jpeg() : null,
     hasCover:()=>Boolean(source || original?.cover || original?.thumbnail),
     editionRecord,isbnChanged,syncButton,isPending:()=>pending,reset,show,clear,apply,addLink,updatePanel,logout(){

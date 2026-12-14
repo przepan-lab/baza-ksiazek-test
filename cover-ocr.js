@@ -2,9 +2,12 @@
 // Local by default. AI requires an explicit mode and a separate Google ID token.
 const coverReader=(()=>{
   let workerPromise, job=0, photo, url, target, progress, idleTimer;
+  let item=false;
   let original,extra={},results=new Map();
   function clearResults() {
     coverAI.cancel();
+    el('itemResult').hidden=true;
+    el('itemResult').replaceChildren();
     original=null;
     extra={};
     results.clear();
@@ -12,7 +15,18 @@ const coverReader=(()=>{
     el('comparison').replaceChildren();
     el('aiDetails').textContent='';
   }
+  function itemMode(active) {
+    item=active;
+    coverAI.setItem(item);
+    el('readMode').parentElement.hidden=el('autoBN').parentElement.hidden=item;
+    el('itemHint').hidden=!item;
+    el('itemCurrent').hidden=!item || !covers.hasPhoto();
+    el('keepLabel').textContent=item?'Dodaj zdjęcie do przedmiotu':'Użyj zdjęcia jako okładki';
+    el('applyText').textContent=item?'Uzupełnij puste pola':'Użyj wpisanych danych';
+    el('reread').textContent=item?'Ponów rozpoznawanie':'Odczytaj ponownie w wybranym trybie';
+  }
   function reset() {
+    if (item) itemMode(false);
     clearResults();
     job++;
     if (progress) releaseWorker();
@@ -46,6 +60,12 @@ const coverReader=(()=>{
     el('otherAuthor').value=el('author').value.split('\n').join('; ').slice(0,160);
     scanDialog.scrollTop=0;
     el('ocrCamera').focus();
+    if (el('mediaType').value==='Inne') {
+      itemMode(true);
+      el('scanHeading').textContent='Rozpoznaj przedmiot';
+      el('otherEdition').hidden=el('applyText').hidden=true;
+      return;
+    }
     const current=covers.currentPhoto();
     if (current) read(current,true);
   }
@@ -102,7 +122,42 @@ const coverReader=(()=>{
     if (el('autoBN').checked && el('otherTitle').value.trim()) el('otherSearch').requestSubmit();
   }
   el('reread').onclick=()=>{if(original) read(original.file,original.fromEditor,true);};
+  el('itemCurrent').onclick=()=>read(covers.itemPhoto(),true);
+  async function identify(image,current) {
+    el('ocrStatus').textContent='Gemini rozpoznaje przedmiot…';
+    try {
+      const proposed=await coverAI.analyse(image,true);
+      if (job!==current) return;
+      const panel=el('itemResult');
+      const labels={titleInput:'Nazwa przedmiotu',author:'Producent / marka',category:'Kategoria',
+        'media-model':'Model','media-description':'Opis przedmiotu'};
+      for (const [key,label] of Object.entries(labels)) {
+        if (!proposed[key] || el(key).value.trim()) continue;
+        extra[key]=proposed[key];
+        const line=document.createElement('p');
+        const title=document.createElement('strong');
+        title.textContent=label+' — ';
+        line.append(title,proposed[key]);
+        panel.append(line);
+      }
+      panel.hidden=!panel.childElementCount;
+      el('applyText').hidden=panel.hidden && !photo;
+      if (panel.hidden) el('applyText').textContent='Użyj tylko zdjęcia';
+      el('ocrStatus').textContent=panel.hidden?'Brak nowych danych do uzupełnienia.':
+        'Sprawdź propozycje. Po przeniesieniu do formularza możesz je poprawić przed zapisem.';
+    } catch (e) {
+      if (job!==current) return;
+      el('ocrStatus').textContent=e instanceof TypeError || e.name==='AbortError'?'Brak połączenia z AI.':e.message;
+      el('applyText').hidden=!photo;
+      el('applyText').textContent='Użyj tylko zdjęcia';
+    }
+  }
   async function read(input,fromEditor=false,retry=false) {
+    if (item) {
+      el('itemResult').replaceChildren();
+      el('itemResult').hidden=el('applyText').hidden=true;
+      el('applyText').textContent='Uzupełnij puste pola';
+    }
     const mode=el('readMode').value;
     if (!retry) clearResults();
     else coverAI.cancel();
@@ -137,8 +192,9 @@ const coverReader=(()=>{
         el('ocrKeepRow').hidden=false;
         el('ocrKeep').checked=keep;
       }
-      const image=await sourceImage(url,fromEditor);
+      const image=await sourceImage(url,fromEditor || item);
       if (current!==job) return;
+      if (item) return await identify(image,current);
       async function ai() {
         if (el('readMode').value!==mode) {
           if (partial) suggest(partial);
@@ -228,7 +284,7 @@ const coverReader=(()=>{
     [a.value,b.value]=[b.value,a.value];
     resetOtherResults();
   };
-  el('applyText').onclick=()=>useEdition(isbn13(el('scanCode').value),{
+  el('applyText').onclick=()=>item?useEdition('',extra):useEdition(isbn13(el('scanCode').value),{
     ...extra,titleInput:el('otherTitle').value.trim(),author:el('otherAuthor').value.split(';').map(s=>s.trim()).filter(Boolean).join('\n')
   });
   return {open,reset,selected};

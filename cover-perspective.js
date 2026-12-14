@@ -27,7 +27,7 @@ export function coverPerspective(panel, change) {
   panel.innerHTML = `<span class="framing-title">Wyprostuj okładkę</span>
     <p class="hint" role="status"></p>
     <div class="framing-controls" hidden>
-      <canvas width="360" height="480" aria-label="Podgląd okładki po korekcji" role="img"></canvas>
+      <canvas width="360" height="480" aria-label="Podgląd zdjęcia" role="img"></canvas>
       <div class="framing-settings">
         <button type="button" class="btn" data-corners aria-expanded="false" aria-controls="corner-editor">Popraw narożniki</button>
         <button type="button" class="text-btn" data-rotate>Obróć o 90°</button>
@@ -241,10 +241,13 @@ export function coverPerspective(panel, change) {
   }
   return {
     reset,
-    load(url) {
+    load(url,item=false) {
       reset();
       panel.hidden = false;
-      status.textContent = "Szukam czterech brzegów okładki…";
+      get(".framing-title").textContent=item?"Zdjęcie przedmiotu":"Wyprostuj okładkę";
+      toggle.hidden=item;
+      get("[data-full]").hidden=item;
+      status.textContent = item?"Przygotowuję zdjęcie…":"Szukam czterech brzegów okładki…";
       const next = new Image();
       image = next;
       next.src = url;
@@ -252,7 +255,7 @@ export function coverPerspective(panel, change) {
         .decode()
         .then(async () => {
           if (image !== next) return;
-          const found = await detect(next);
+          const found = item ? null : await detect(next);
           if (image !== next) return;
           cancelDetection = null;
           suggested = found;
@@ -267,7 +270,7 @@ export function coverPerspective(panel, change) {
           geometry();
           render(false);
           controls.hidden = false;
-          status.textContent = suggested
+          status.textContent = item ? "Zachowano całe zdjęcie przedmiotu." : suggested
             ? "Wyprostowano wykryty obrys. Sprawdź, czy widać wszystkie cztery rogi okładki."
             : "Nie znaleziono pewnego obrysu. Zachowano całe zdjęcie. Możesz wskazać cztery narożniki.";
         })

@@ -67,7 +67,9 @@ async function decodeCatalog(source) {
   if (!header) throw Error('Plik CSV jest pusty.');
   const full=header.includes(recordKey);
   if (full) {
-    if (JSON.stringify(header)!==JSON.stringify(columns)) throw Error('Nieznany nagłówek kopii.');
+    const added=Object.values(itemFields).map(spec=>spec.label);
+    const previous=columns.filter(name=>!added.includes(name));
+    if (![columns,previous].some(layout=>JSON.stringify(header)===JSON.stringify(layout))) throw Error('Nieznany nagłówek kopii.');
     const end=rows.pop();
     if (end?.[0]!=='Koniec' || end.at(-1)!==await digest(rows.map(r=>JSON.stringify(r)+'\n').join('')))
       throw Error('Kopia jest niekompletna lub zmieniona. Sprawdź plik źródłowy.');

@@ -12,7 +12,7 @@ let busy = false;
 let draftId;
 el('client').value = localStorage.getItem('test-client-id') || '590992447770-stslv1290o1e35eumq2rogql3199sjol.apps.googleusercontent.com';
 el('settings').open = !el('client').value;
-document.querySelector('main > small').textContent = 'Wersja testowa 19.1';
+document.querySelector('main > small').textContent = 'Wersja testowa 19.2';
 
 function controls() {
   el('save').disabled = el('refresh').disabled = !token || busy;
@@ -205,17 +205,24 @@ const profiles = {
     "required": false
   },
   "Inne": {
-    "title": "Nazwa pozycji",
-    "creator": "Twórca",
+    "title": "Nazwa przedmiotu",
+    "creator": "Producent / marka",
     "add": "Dodaj twórcę",
     "fields": [
-      "format"
+      "model", "description", "quantity", "condition", "format"
     ],
     "isbn": false,
     "required": false
   }
 };
+const itemFields = {
+  model:{label:'Model',placeholder:'np. ICF-P26'},
+  description:{label:'Opis przedmiotu',multiline:true,placeholder:'Wygląd, zasilanie, akcesoria…'},
+  quantity:{label:'Liczba sztuk'},
+  condition:{label:'Stan',options:['Sprawny','Uszkodzony','Do sprawdzenia','Nieznany']}
+};
 const fields = {
+  ...itemFields,
   "publisher": {
     "label": "Wydawnictwo"
   },
@@ -269,12 +276,19 @@ let editing;
 for (const type of Object.keys(profiles)) el('mediaType').add(new Option(type,type));
 for (const [key,spec] of Object.entries(fields)) {
   const label = document.createElement('label');
-  const input = document.createElement(spec.options ? 'select' : 'input');
+  const input = document.createElement(spec.options ? 'select' : spec.multiline ? 'textarea' : 'input');
   input.id = 'media-' + key;
   if (spec.options) {
     for (const option of ['', ...spec.options]) input.add(new Option(option,option));
   } else {
-    input.maxLength = 500;
+    if (key==='quantity') {
+      input.type='number';
+      input.min='1';
+      input.max='999999999';
+      input.step='1';
+      input.required=true;
+    } else input.maxLength = spec.multiline ? 10000 : 500;
+    if (spec.multiline) input.rows=4;
     input.placeholder = spec.placeholder || '';
   }
   label.append(spec.label,input);
@@ -292,14 +306,32 @@ function isbn13(value) {
 }
 function profileForm() {
   const profile = profiles[el('mediaType').value];
+  const item=el('mediaType').value==='Inne';
+  el('creatorHint').hidden=item;
+  el('author').rows=item?1:2;
+  el('photoLabel').textContent=item?'Zdjęcie przedmiotu':'Okładka';
+  el('readCover').textContent=item?'Rozpoznaj przedmiot z Gemini':'Rozpoznaj okładkę';
+  el('removeCover').textContent=item?'Odłącz zdjęcie':'Odłącz okładkę';
+  el('yearLabel').textContent=item?'Rok produkcji':'Rok wydania';
+  el('more').querySelector('summary').textContent=item?'Dane przedmiotu i notatki':'Dane wydania i notatki';
+  if (item) {
+    el('more').open=true;
+    if (!el('media-quantity').value) el('media-quantity').value='1';
+  }
   el('titleLabel').textContent = profile.title;
   el('creatorLabel').textContent = profile.creator;
   el('isbnRow').hidden = el('scanActions').hidden = !profile.isbn;
   covers.syncButton();
   el('seriesScan').hidden = Boolean(editing);
-  for (const key of Object.keys(fields)) el('media-'+key).parentElement.hidden = !profile.fields.includes(key);
+  for (const key of Object.keys(fields)) {
+    const input=el('media-'+key);
+    input.disabled=input.parentElement.hidden=!profile.fields.includes(key);
+  }
 }
-el('mediaType').onchange = profileForm;
+el('mediaType').onchange = () => {
+  profileForm();
+  if (el('mediaType').value==='Inne' && typeof seriesActive!=='undefined' && seriesActive) setSeries(false);
+};
 function openForm(book) {
   document.dispatchEvent(new Event('book-form-reset'));
   editing = book;
@@ -336,7 +368,8 @@ function render(books) {
     if (!terms.every(term => haystack.includes(term))) continue;
     const row = document.createElement('li');
     const author = document.createElement('small');
-    author.textContent = book.author;
+    author.textContent = book.mediaType==='Inne' ?
+      [book.author,book.mediaDetails?.model,book.mediaDetails?.quantity && book.mediaDetails.quantity+' szt.'].filter(Boolean).join(' · ') : book.author;
     const card = document.createElement('details');
     const summary = document.createElement('summary');
     covers.show(summary,book);
@@ -344,12 +377,13 @@ function render(books) {
     card.append(summary);
     covers.addLink(card,book);
     const type = book.mediaType || 'Książka';
-    const values = [['Miejsce',place],['Lokalizacja',location],['Typ nośnika',type],['ISBN',book.isbn],['Rok wydania',book.year],['Kategoria',book.category],
+    const values = [['Miejsce',place],['Lokalizacja',location],['Typ nośnika',type],['ISBN',type==='Inne'?'':book.isbn],[type==='Inne'?'Rok produkcji':'Rok wydania',book.year],['Kategoria',book.category],
       ...profiles[type].fields.map(k => [fields[k].label,book.mediaDetails?.[k]]),['Notatki',book.notes]];
     for (const [label,value] of values) {
       if (!value) continue;
       const line = document.createElement('p');
       line.textContent = label + ': ' + value;
+      line.style.whiteSpace='pre-wrap';
       card.append(line);
     }
     const edit = document.createElement('button');
@@ -415,7 +449,7 @@ el('form').onsubmit = event => {
   }
   task(async () => {
     const title = el('titleInput').value.trim();
-    if (!title) throw Error('Wpisz tytuł książki.');
+    if (!title) throw Error(el('mediaType').value==='Inne'?'Wpisz nazwę przedmiotu.':'Wpisz tytuł książki.');
     draftId ||= crypto.randomUUID();
     const current = await read();
     const id = editing?.id || draftId;
@@ -428,7 +462,7 @@ el('form').onsubmit = event => {
       }
       const authors = el('author').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
       const mediaDetails = {...existing?.mediaDetails};
-      for (const key of Object.keys(fields)) mediaDetails[key] = el('media-'+key).value.trim();
+      for (const key of profiles[el('mediaType').value].fields) mediaDetails[key] = el('media-'+key).value.trim();
       const placeId = el('place').value;
       const locationId = el('location').value;
       if ((placeId && !current.nodes.some(n => !n.deleted && n.id === placeId)) ||
@@ -437,6 +471,7 @@ el('form').onsubmit = event => {
       const book = {...existing,id,title,authors,placeId,locationId,author:authors.join(', '),mediaType:el('mediaType').value,
         mediaDetails,revision:(existing?.revision || 0)+1,changeId:draftId};
       for (const key of ['isbn','year','category','notes']) book[key] = el(key).value.trim();
+      if (book.mediaType==='Inne' && !existing?.isbn) book.isbn='';
       await covers.apply(book);
       if (existing) current.books[current.books.indexOf(existing)] = book;
       else current.books.push(book);
