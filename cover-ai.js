@@ -24,12 +24,12 @@ const coverAI=(()=>{
   function cancel(){controller?.abort();controller=null;}
   function logout(){cancel();credential='';mode.value='local';showLogin();}
   el('aiLogout').onclick=logout;
-  mode.onchange=showLogin;
+  mode.onchange=()=>{cancel();showLogin();};
   showLogin();
   async function analyse(image,object=false) {
     if (!credential) throw Error('Potwierdź konto Google dla AI i ponów odczyt.');
     const current=controller=new AbortController();
-    const timer=setTimeout(()=>current.abort(),31000);
+    let timer=setTimeout(()=>current.abort(),31000);
     try {
       const w=image.naturalWidth||image.width,h=image.naturalHeight||image.height;
       const scale=Math.min(1,1500/Math.max(w,h));
@@ -40,9 +40,22 @@ const coverAI=(()=>{
       ctx.drawImage(image,0,0,canvas.width,canvas.height);
       const body=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.84));
       if (!body || body.size>1600000) throw Error('Nie udało się zmniejszyć zdjęcia.');
-      const res=await fetch(bnProxyUrl+(object?'/item':'/cover'),{method:'POST',body,signal:current.signal,
+      const send=()=>fetch(bnProxyUrl+(object?'/item':'/cover'),{method:'POST',body,signal:current.signal,
         credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',
         headers:{Authorization:'Bearer '+credential,'Content-Type':'image/jpeg'}});
+      let res=await send();
+      // The Worker wraps Google's temporary 503 in a 502. A direct 503
+      // indicates missing Worker configuration and must not be retried.
+      if (res.status===502 && (await res.clone().json().catch(()=>null))?.code==='GOOGLE_503') {
+        current.signal.throwIfAborted();
+        clearTimeout(timer);
+        el('ocrStatus').textContent='Gemini jest chwilowo niedostępne. Ponowię odczyt za 3 sekundy…';
+        await new Promise(resolve=>setTimeout(resolve,3000));
+        current.signal.throwIfAborted();
+        el('ocrStatus').textContent='Ponawiam odczyt tego samego zdjęcia…';
+        timer=setTimeout(()=>current.abort(),31000);
+        res=await send();
+      }
       if (res.status===401) {
         credential='';showLogin();
         throw Error('Sprawdź, czy używasz dozwolonego konta, i zaloguj się ponownie.');
@@ -52,6 +65,7 @@ const coverAI=(()=>{
       if (!res.ok) {
         const {code}=await res.json().catch(()=>({})) || {};
         const messages=new Map(Object.entries({
+          GOOGLE_503:'Gemini nadal jest niedostępne. Spróbuj za kilka minut z tym samym zdjęciem.',
           KEY:'Sprawdź klucz Gemini w Cloudflare i jego ważność w AI Studio.',
           RESTRICTION:'Ograniczenia klucza blokują wywołanie z Cloudflare.',
           DISABLED:'Sprawdź, czy w projekcie klucza włączono Generative Language API.',
