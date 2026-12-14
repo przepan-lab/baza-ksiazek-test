@@ -49,6 +49,7 @@ const coverReader=(()=>{
     stopCamera();
     clearLookup();
     repeatCamera=false;
+    repeatCover=true;
     el('isbnTools').hidden=el('manualScan').hidden=true;
     el('scanHeading').textContent='Rozpoznaj okładkę';
     el('ocrPanel').hidden=el('applyText').hidden=el('otherEdition').hidden=false;

@@ -8,14 +8,32 @@ const fileScope = 'https://www.googleapis.com/auth/drive.file';
 const scope = catalogScope+' '+fileScope;
 let canWriteCovers=false;
 let token = '';
+let sessionExpired=false;
 let busy = false;
 let draftId;
 el('client').value = localStorage.getItem('test-client-id') || '590992447770-stslv1290o1e35eumq2rogql3199sjol.apps.googleusercontent.com';
 el('settings').open = !el('client').value;
-document.querySelector('main > small').textContent = 'Wersja testowa 19.3';
+const tabs = [...document.querySelectorAll('nav [data-page]')];
+function page(id) {
+  for (const tab of tabs) {
+    const active=tab.dataset.page===id;
+    el(tab.dataset.page).hidden=!active;
+    tab.setAttribute('aria-current',active?'page':'false');
+  }
+  window.scrollTo(0,0);
+}
+for (const tab of tabs) tab.onclick=()=>page(tab.dataset.page);
+let saving=false;
+function progressText(text) {
+  el('saveInfo').textContent=text;
+  el('status').textContent=text;
+}
+
 
 function controls() {
   el('save').disabled = el('refresh').disabled = !token || busy;
+  el('loginText').textContent = token?'Zmień konto':'Połącz z Google';
+  el('login').classList.toggle('connected',Boolean(token));
   el('login').disabled = el('client').disabled = busy;
   el('editor').disabled = busy;
   el('backupTools').disabled = busy || !token;
@@ -28,8 +46,8 @@ async function task(action) {
   busy = true;
   controls();
   try { await action(); }
-  catch (error) { el('status').textContent = error.message; }
-  finally { busy = false; controls(); }
+  catch (error) { el('status').textContent = error.message; if(saving) el('saveInfo').textContent=error.message; }
+  finally { saving=false; busy = false; controls(); }
 }
 
 async function request(url, options = {}) {
@@ -46,6 +64,7 @@ async function request(url, options = {}) {
   }
   if (response.status === 401) {
     if (sessionToken && token === sessionToken) {
+      sessionExpired=true;
       token = '';
       controls();
       el('status').textContent = 'Sesja wygasła. Połącz się ponownie.';
@@ -272,7 +291,7 @@ const fields = {
     "placeholder": "np. mapa, kaseta"
   }
 };
-let editing;
+let editing, draftDirty=false;
 for (const type of Object.keys(profiles)) el('mediaType').add(new Option(type,type));
 for (const [key,spec] of Object.entries(fields)) {
   const label = document.createElement('label');
@@ -310,7 +329,7 @@ function profileForm() {
   el('creatorHint').hidden=item;
   el('author').rows=item?1:2;
   el('photoLabel').textContent=item?'Zdjęcie przedmiotu':'Okładka';
-  el('readCover').textContent=item?'Rozpoznaj przedmiot z Gemini':'Rozpoznaj okładkę';
+  el('readLabel').textContent=item?'Rozpoznaj przedmiot z Gemini':'Rozpoznaj okładkę';
   el('removeCover').textContent=item?'Odłącz zdjęcie':'Odłącz okładkę';
   el('yearLabel').textContent=item?'Rok produkcji':'Rok wydania';
   el('more').querySelector('summary').textContent=item?'Dane przedmiotu i notatki':'Dane wydania i notatki';
@@ -335,8 +354,13 @@ el('mediaType').onchange = () => {
 function openForm(book) {
   document.dispatchEvent(new Event('book-form-reset'));
   editing = book;
+  draftDirty=false;
   draftId = undefined;
+  const repeat=el('repeat').checked;
   el('form').reset();
+  el('repeat').checked=repeat;
+  el('repeatRow').hidden=Boolean(book);
+  el('saveInfo').textContent='';
   covers.reset(book);
   fillLocation(book?.placeId || '',book?.locationId || '');
   el('heading').textContent = book ? 'Edytuj pozycję' : 'Dodaj pozycję';
@@ -351,12 +375,19 @@ function openForm(book) {
   profileForm();
   el('more').open = Boolean(book);
 }
-el('cancel').onclick = () => openForm();
+el('cancel').onclick = () => {openForm();page('collection');};
 profileForm();
-function render(books) {
+let visibleLimit=50;
+el('loadMore').onclick=()=>{
+  visibleLimit+=50;
+  render(catalog.books,true);
+};
+function render(books,more=false) {
+  if (!more) visibleLimit=50;
+  let matches=0;
   covers.clear(el('books'));
   el('books').replaceChildren();
-  el('categories').replaceChildren(...[...new Set(books.map(b => b.category).filter(Boolean))].sort().map(c => new Option(c,c)));
+
   const terms = fold(el('search').value).split(/\s+/).filter(Boolean);
   for (const book of [...books].reverse()) {
     const filter = el('filter').value;
@@ -366,6 +397,7 @@ function render(books) {
     const haystack = fold([book.title,book.author,book.category,book.year,book.isbn,book.isbn?.replace(/[- ]/g,''),book.notes,
       book.mediaType || 'Książka',...Object.values(book.mediaDetails || {}),place,location].join(' '));
     if (!terms.every(term => haystack.includes(term))) continue;
+    if (++matches>visibleLimit) continue;
     const row = document.createElement('li');
     const author = document.createElement('small');
     author.textContent = book.mediaType==='Inne' ?
@@ -373,7 +405,20 @@ function render(books) {
     const card = document.createElement('details');
     const summary = document.createElement('summary');
     covers.show(summary,book);
-    summary.append(book.title,author);
+    const info=document.createElement('div');
+    info.append(book.title,author);
+    const where=document.createElement('small');
+    where.className='where';
+    where.textContent=[place,location].filter(Boolean).join(' / ');
+    info.append(where);
+    if (!summary.children.length) {
+      const initial=document.createElement('span');
+      initial.className='initial';
+      initial.setAttribute('aria-hidden','true');
+      initial.textContent=Array.from(book.title.trim())[0]?.toLocaleUpperCase('pl') || '–';
+      summary.append(initial);
+    }
+    summary.append(info);
     card.append(summary);
     covers.addLink(card,book);
     const type = book.mediaType || 'Książka';
@@ -390,6 +435,9 @@ function render(books) {
     edit.textContent = 'Edytuj';
     edit.onclick = () => {
       if (busy) return;
+      if ((editing || el('titleInput').value || el('author').value || covers.hasPhoto() || draftDirty) &&
+          !confirm('Otworzyć pozycję do edycji i odrzucić niezapisane zmiany w formularzu?')) return;
+      page('entry');
       openForm(book);
       el('heading').scrollIntoView();
       el('titleInput').focus();
@@ -398,6 +446,8 @@ function render(books) {
     row.append(card);
     el('books').append(row);
   }
+  el('count').textContent=matches===books.length?String(matches):matches+' / '+books.length;
+  el('loadMore').hidden=matches<=visibleLimit;
   el('empty').textContent = el('books').children.length ? '' : books.length ? 'Brak pasujących pozycji.' : 'Katalog jest pusty.';
 }
 async function refresh() {
@@ -408,23 +458,15 @@ el('refresh').onclick = () => task(refresh);
 el('login').onclick = () => task(async () => {
   const client = el('client').value.trim();
   if (!client.endsWith('.apps.googleusercontent.com')) {
+    page('options');
     el('settings').open = true;
     throw Error('Wpisz identyfikator klienta Google OAuth.');
   }
   if (!window.google?.accounts?.oauth2) throw Error('Logowanie Google jest chwilowo niedostępne. Odśwież stronę.');
-  localStorage.setItem('test-client-id', client);
-  token = '';
-  revisionCache.clear();
-  cachedFileId = undefined;
-  canWriteCovers=false;
-  coverAI.logout();
-  covers.logout();
-  resetBackups();
-  openForm();
-  showCatalog({books:[],nodes:[]});
-  el('empty').textContent = '';
-  draftId = undefined;
-  token = await new Promise((resolve, reject) => {
+  const previousSession=Boolean(token || sessionExpired || editing);
+  if (previousSession && (editing || draftDirty || covers.hasPhoto() || el('titleInput').value) &&
+      !confirm('Po zalogowaniu formularz zostanie wyczyszczony. Kontynuować?')) return;
+  const nextToken = await new Promise((resolve, reject) => {
     google.accounts.oauth2.initTokenClient({client_id:client,scope,
       callback:r => {
         const scopes=(r.scope || '').split(/\s+/);
@@ -436,10 +478,26 @@ el('login').onclick = () => task(async () => {
       error_callback:() => reject(Error('Logowanie przerwane.'))
     }).requestAccessToken({prompt:'select_account'});
   });
+  localStorage.setItem('test-client-id', client);
+  token=nextToken;
+  sessionExpired=false;
+  revisionCache.clear();
+  cachedFileId = undefined;
+  coverAI.logout();
+  covers.logout();
+  resetBackups();
+  if (previousSession) openForm();
+  showCatalog({books:[],nodes:[]});
+  el('empty').textContent = '';
+  draftId = undefined;
   el('settings').open = false;
   await refresh();
 });
-el('form').oninput = () => { draftId = undefined; };
+el('form').oninput = event => {
+  draftId=undefined;
+  if (!['repeat','place','location','mediaType'].includes(event.target.id)) draftDirty=true;
+  el('saveInfo').textContent='';
+};
 el('form').onsubmit = event => {
   event.preventDefault();
   if (covers.isPending()) {
@@ -448,6 +506,8 @@ el('form').onsubmit = event => {
     return;
   }
   task(async () => {
+    saving=true;
+    progressText('Sprawdzam katalog…');
     const title = el('titleInput').value.trim();
     if (!title) throw Error(el('mediaType').value==='Inne'?'Wpisz nazwę przedmiotu.':'Wpisz tytuł książki.');
     draftId ||= crypto.randomUUID();
@@ -472,27 +532,35 @@ el('form').onsubmit = event => {
         mediaDetails,revision:(existing?.revision || 0)+1,changeId:draftId};
       for (const key of ['isbn','year','category','notes']) book[key] = el(key).value.trim();
       if (book.mediaType==='Inne' && !existing?.isbn) book.isbn='';
+      progressText('Zapisuję na Dysku…');
       await covers.apply(book);
       if (existing) current.books[current.books.indexOf(existing)] = book;
       else current.books.push(book);
       await uploadCatalog(current);
     }
+    progressText('Potwierdzam zapis…');
     const confirmed = await read();
     if (!confirmed.books.some(book => book.id === id && book.changeId === draftId)) throw Error('Dysk nie potwierdził wpisu. Ponów zapis.');
     showCatalog(confirmed);
     if (needsUpload) await cleanRevisions(current,confirmed);
-    const series = seriesActive, resumeCamera = repeatCamera;
+    const series = seriesActive, resumeCamera = repeatCamera, resumeCover=repeatCover;
+    const keep=!editing && el('repeat').checked;
+    const edited=Boolean(editing);
     const savedPlace = el('place').value, savedLocation = el('location').value, savedType = el('mediaType').value;
     openForm();
-    if (series) {
+    if (series || keep) {
       el('mediaType').value = savedType;
       profileForm();
       fillLocation(savedPlace,savedLocation);
-      startScan(true);
-      if (resumeCamera) el('cameraBtn').click();
     }
-    el('status').textContent = 'Zapisano na Dysku.';
-    el('titleInput').focus();
+    progressText('Zapisano na Dysku.');
+    if (el('entry').hidden) return;
+    if (edited) {page('collection');return;}
+    window.scrollTo(0,0);
+    if (series) {
+      startScan(true,resumeCover);
+      if (resumeCamera && !resumeCover) el('cameraBtn').click();
+    } else if (matchMedia('(pointer:fine)').matches) el('titleInput').focus({preventScroll:true});
   });
 };
 
@@ -537,6 +605,7 @@ function fillLocation(place,location) {
 el('place').onchange = () => fillLocation(el('place').value,'');
 function showCatalog(data) {
   catalog = data;
+  el('categories').replaceChildren(...[...new Set(data.books.map(b => b.category).filter(Boolean))].sort().map(c => new Option(c,c)));
   covers.updatePanel(data.books);
   nodeMap = new Map(data.nodes.filter(n => !n.deleted).map(n => [n.id,n]));
   fillLocation(el('place').value,el('location').value);
@@ -562,7 +631,7 @@ function showCatalog(data) {
       row.append(action(loc.name,() => {
         filter.value = loc.id;
         render(catalog.books);
-        filter.scrollIntoView();
+        page('collection');
       }),...nodeActions(loc));
       group.append(row);
     }

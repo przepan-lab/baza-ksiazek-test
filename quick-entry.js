@@ -1,10 +1,11 @@
 'use strict';
 let seriesActive = false;
-let repeatCamera = false;
+let repeatCamera = false, repeatCover=false;
 function setSeries(active) {
   seriesActive = active;
   el('endSeries').hidden = !active;
-  el('save').textContent = active ? 'Zapisz i skanuj następną' : 'Zapisz na Dysku';
+  el('repeatRow').hidden=active || Boolean(editing);
+  el('saveLabel').textContent = active ? 'Zapisz i skanuj następną' : 'Zapisz na Dysku';
 }
 el('endSeries').onclick = () => setSeries(false);
 let cameraSession = 0;
@@ -36,6 +37,7 @@ function startScan(series,byCover=false) {
   stopCamera(); clearLookup();
   setSeries(series);
   repeatCamera=false;
+  repeatCover=byCover;
   el('scanHeading').textContent=series?'Skanuj seryjnie':'Skanuj ISBN';
   el('scanCode').value=editing ? el('isbn').value : '';
   el('scanMsg').textContent=series?'Po zapisaniu pozycji możesz zeskanować następną.':'';
@@ -69,7 +71,8 @@ function useEdition(code,book={},other=false) {
   el('status').textContent=other ?
     'Zachowano ISBN '+code+'. Opis może dotyczyć innego wydania. Sprawdź rok i wydawnictwo przed zapisem.' :
     'Sprawdź dane i zatwierdź przyciskiem „'+el('save').textContent+'”.';
-  el('titleInput').focus();
+  if (matchMedia('(pointer:fine)').matches) el('titleInput').focus();
+  else el('titleInput').scrollIntoView({block:'center'});
 }
 el('manualScan').onclick=()=>useEdition(isbn13(el('scanCode').value));
 function proposal(source,code,book) {
