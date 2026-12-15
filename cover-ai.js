@@ -93,9 +93,10 @@ const coverAI=(()=>{
         return {titleInput:data.name,author:data.brand,'media-model':data.model,
           category:data.category,'media-description':data.description};
       }
-      const author=data.authors.join('; ').slice(0,160);
+      const author=data.authors.join('; ');
       if (!data.title && !author) throw Error('Gemini nie rozpoznało tytułu ani autora.');
       return {title:data.title,author,lines:[],ai:true,extra:{
+        collective:data.collective===true,editorName:data.collective===true?data.editorName:'',
         'media-publisher':data.publisher,year:data.year,category:data.category,
         notes:data.series?'Seria — '+data.series:''}};
     } finally {clearTimeout(timer);if(controller===current) controller=null;}

@@ -60,10 +60,19 @@ document.addEventListener('book-form-reset',()=>{setSeries(false); if(scanDialog
 window.addEventListener('pagehide',stopCamera);
 function useEdition(code,book={},other=false) {
   const photo=coverReader.selected();
+  const credits=coverReader.credits();
   dismissScan();
   if (photo) covers.attach(photo);
   if (code) { el('isbn').value=code; covers.isbnChanged(); }
-  for (const [id,value] of Object.entries(book)) {
+  const {author,collective=credits.collective,editorName=credits.editorName,...metadata}=book;
+  if (author && !enteredAuthors().length) fillAuthors(authorNames({author}));
+  if (collective && !el('collectiveRow').hidden) {
+    el('collective').checked=true;
+    if (!el('editorName').value.trim()) el('editorName').value=editorName || '';
+    updateCredits();
+  }
+  draftDirty=true;
+  for (const [id,value] of Object.entries(metadata)) {
     if (value && !el(id).value.trim()) el(id).value=value;
   }
   draftId=undefined;
@@ -185,7 +194,7 @@ async function findEdition(code) {
   if (!code) { el('scanMsg').textContent='Sprawdź numer ISBN i jego cyfrę kontrolną.';return; }
   el('scanCode').value=code;
   el('otherTitle').value=el('titleInput').value.slice(0,160);
-  el('otherAuthor').value=el('author').value.split('\n')[0].slice(0,160);
+  el('otherAuthor').value=enteredAuthors()[0] || '';
   el('otherEdition').hidden=false;
   el('scanMsg').textContent='Szukam wydania…';
   const bn='https://data.bn.org.pl/api/bibs.json?isbnIssn='+code+'&limit=5';

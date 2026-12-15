@@ -323,11 +323,63 @@ function isbn13(value) {
   const normalized=s.slice(0,12)+(10-sum%10)%10;
   return s.length===12 || normalized===s ? normalized : '';
 }
+function authorNames(book) {
+  const values=book?.authors?.length ? book.authors : [book?.author || ''];
+  return values.flatMap(name=>name.split(/\r?\n/)).map(name=>name.trim()).filter(Boolean);
+}
+function enteredAuthors() {
+  return [...document.querySelectorAll('#author, #coauthors input')]
+    .map(i=>i.value.trim()).filter(Boolean);
+}
+function updateCredits() {
+  const type=el('mediaType').value;
+  const profile=profiles[type];
+  const printed=profile.isbn || type==='Czasopismo';
+  el('collectiveRow').hidden=!printed;
+  el('editedRow').hidden=!printed || !el('collective').checked;
+  el('addAuthor').hidden=type==='Inne';
+  el('addAuthor').textContent='+ '+(profile.isbn?'Dodaj współautora':profile.add);
+  el('creatorLabel').textContent=profile.creator+(el('editedRow').hidden?'':' (opcjonalnie)');
+  [...el('coauthors').children].forEach((row,i)=>{
+    const label=(profile.isbn?'Współautor':profile.creator)+' '+(i+2);
+    row.firstChild.placeholder=label;
+    row.firstChild.setAttribute('aria-label',label);
+    row.lastChild.setAttribute('aria-label','Usuń pole „'+label+'”');
+  });
+}
+function appendAuthor(value='') {
+  const row=document.createElement('div'),input=document.createElement('input'),remove=document.createElement('button');
+  row.className='creatorRow';
+  input.value=value;
+  remove.type='button';
+  remove.textContent='×';
+  remove.onclick=()=>{
+    const focus=row.previousElementSibling?.firstChild || el('author');
+    row.remove();
+    updateCredits();
+    el('coauthors').dispatchEvent(new Event('input',{bubbles:true}));
+    focus.focus();
+  };
+  row.append(input,remove);
+  el('coauthors').append(row);
+  return input;
+}
+function fillAuthors(names) {
+  el('author').value=names[0] || '';
+  el('coauthors').replaceChildren();
+  for (const name of names.slice(1)) appendAuthor(name);
+  updateCredits();
+}
+el('addAuthor').onclick=()=>{
+  const input=appendAuthor();
+  updateCredits();
+  input.focus();
+};
+el('collective').onchange=updateCredits;
 function profileForm() {
   const profile = profiles[el('mediaType').value];
   const item=el('mediaType').value==='Inne';
-  el('creatorHint').hidden=item;
-  el('author').rows=item?1:2;
+  updateCredits();
   el('photoLabel').textContent=item?'Zdjęcie przedmiotu':'Okładka';
   el('readLabel').textContent=item?'Rozpoznaj przedmiot z Gemini':'Rozpoznaj okładkę';
   el('removeCover').textContent=item?'Odłącz zdjęcie':'Odłącz okładkę';
@@ -338,7 +390,6 @@ function profileForm() {
     if (!el('media-quantity').value) el('media-quantity').value='1';
   }
   el('titleLabel').textContent = profile.title;
-  el('creatorLabel').textContent = profile.creator;
   el('isbnRow').hidden = el('scanActions').hidden = !profile.isbn;
   covers.syncButton();
   el('seriesScan').hidden = Boolean(editing);
@@ -358,6 +409,9 @@ function openForm(book) {
   draftId = undefined;
   const repeat=el('repeat').checked;
   el('form').reset();
+  fillAuthors(authorNames(book));
+  el('collective').checked=Boolean(book?.collective);
+  el('editorName').value=book?.editorName || '';
   el('repeat').checked=repeat;
   el('repeatRow').hidden=Boolean(book);
   el('saveInfo').textContent='';
@@ -367,7 +421,6 @@ function openForm(book) {
   el('cancel').hidden = !book;
   if (book) {
     el('titleInput').value = book.title;
-    el('author').value = (book.authors || [book.author]).join('\n');
     el('mediaType').value = book.mediaType || 'Książka';
     for (const key of ['isbn','year','category','notes']) el(key).value = book[key] || '';
     for (const key of Object.keys(fields)) el('media-'+key).value = book.mediaDetails?.[key] || '';
@@ -394,14 +447,15 @@ function render(books,more=false) {
     if (filter === 'unassigned' ? nodeMap.has(book.locationId) : filter && filter !== book.placeId && filter !== book.locationId) continue;
     const place = nodeMap.get(book.placeId)?.name || '';
     const location = nodeMap.get(book.locationId)?.name || '';
-    const haystack = fold([book.title,book.author,book.category,book.year,book.isbn,book.isbn?.replace(/[- ]/g,''),book.notes,
+    const credit=book.collective ? ['Praca zbiorowa',book.editorName && 'red. '+book.editorName].filter(Boolean).join(' · ') : book.author;
+    const haystack = fold([book.title,credit,book.author,book.category,book.year,book.isbn,book.isbn?.replace(/[- ]/g,''),book.notes,
       book.mediaType || 'Książka',...Object.values(book.mediaDetails || {}),place,location].join(' '));
     if (!terms.every(term => haystack.includes(term))) continue;
     if (++matches>visibleLimit) continue;
     const row = document.createElement('li');
     const author = document.createElement('small');
     author.textContent = book.mediaType==='Inne' ?
-      [book.author,book.mediaDetails?.model,book.mediaDetails?.quantity && book.mediaDetails.quantity+' szt.'].filter(Boolean).join(' · ') : book.author;
+      [book.author,book.mediaDetails?.model,book.mediaDetails?.quantity && book.mediaDetails.quantity+' szt.'].filter(Boolean).join(' · ') : credit;
     const card = document.createElement('details');
     const summary = document.createElement('summary');
     covers.show(summary,book);
@@ -422,7 +476,7 @@ function render(books,more=false) {
     card.append(summary);
     covers.addLink(card,book);
     const type = book.mediaType || 'Książka';
-    const values = [['Miejsce',place],['Lokalizacja',location],['Typ nośnika',type],['ISBN',type==='Inne'?'':book.isbn],[type==='Inne'?'Rok produkcji':'Rok wydania',book.year],['Kategoria',book.category],
+    const values = [['Autorzy',book.collective && book.author],['Miejsce',place],['Lokalizacja',location],['Typ nośnika',type],['ISBN',type==='Inne'?'':book.isbn],[type==='Inne'?'Rok produkcji':'Rok wydania',book.year],['Kategoria',book.category],
       ...profiles[type].fields.map(k => [fields[k].label,book.mediaDetails?.[k]]),['Notatki',book.notes]];
     for (const [label,value] of values) {
       if (!value) continue;
@@ -520,7 +574,9 @@ el('form').onsubmit = event => {
         showCatalog(current);
         throw Error('Ta pozycja zmieniła się na innym urządzeniu. Otwórz ponownie jej kartę do edycji.');
       }
-      const authors = el('author').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const authors=enteredAuthors();
+      const collective=!el('editedRow').hidden;
+      const editorName=collective ? el('editorName').value.trim() : '';
       const mediaDetails = {...existing?.mediaDetails};
       for (const key of profiles[el('mediaType').value].fields) mediaDetails[key] = el('media-'+key).value.trim();
       const placeId = el('place').value;
@@ -528,7 +584,7 @@ el('form').onsubmit = event => {
       if ((placeId && !current.nodes.some(n => !n.deleted && n.id === placeId)) ||
           (locationId && !current.nodes.some(n => !n.deleted && n.id === locationId && n.parent === placeId)))
         throw Error('Lokalizacja zmieniła się. Odśwież katalog i wybierz ją ponownie.');
-      const book = {...existing,id,title,authors,placeId,locationId,author:authors.join(', '),mediaType:el('mediaType').value,
+      const book = {...existing,id,title,authors,collective,editorName,placeId,locationId,author:authors.join(', '),mediaType:el('mediaType').value,
         mediaDetails,revision:(existing?.revision || 0)+1,changeId:draftId};
       for (const key of ['isbn','year','category','notes']) book[key] = el(key).value.trim();
       if (book.mediaType==='Inne' && !existing?.isbn) book.isbn='';

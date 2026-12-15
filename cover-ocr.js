@@ -58,7 +58,7 @@ const coverReader=(()=>{
     el('otherSearch').querySelector('button').textContent='Szukaj w BN';
     target=el('otherTitle');
     target.value=el('titleInput').value.slice(0,160);
-    el('otherAuthor').value=el('author').value.split('\n').join('; ').slice(0,160);
+    el('otherAuthor').value=enteredAuthors().join('; ');
     scanDialog.scrollTop=0;
     el('ocrCamera').focus();
     if (el('mediaType').value==='Inne') {
@@ -100,8 +100,8 @@ const coverReader=(()=>{
       }));
     }
     extra=result.extra||{};
-    const labels={'media-publisher':'Wydawnictwo',year:'Rok',category:'Proponowana kategoria',notes:'Notatki'};
-    el('aiDetails').textContent=Object.entries(extra).filter(([,v])=>v).map(([k,v])=>labels[k]+' — '+v).join(' · ');
+    const labels={collective:'Praca zbiorowa',editorName:'Pod redakcją','media-publisher':'Wydawnictwo',year:'Rok',category:'Proponowana kategoria',notes:'Notatki'};
+    el('aiDetails').textContent=Object.entries(extra).filter(([,v])=>v).map(([k,v])=>k==='collective'?labels[k]:labels[k]+' — '+v).join(' · ');
     el('ocrLines').replaceChildren();
     for (const {text} of result.lines) {
       const button=action(text,()=>{
@@ -177,7 +177,7 @@ const coverReader=(()=>{
     if (url) URL.revokeObjectURL(url);
     photo=null;
     el('otherTitle').value=el('titleInput').value.slice(0,160);
-    el('otherAuthor').value=el('author').value.split('\n').join('; ').slice(0,160);
+    el('otherAuthor').value=enteredAuthors().join('; ');
     el('ocrStatus').textContent='Przygotowuję zdjęcie…';
     let timer,partial;
     try {
@@ -288,5 +288,5 @@ const coverReader=(()=>{
   el('applyText').onclick=()=>item?useEdition('',extra):useEdition(isbn13(el('scanCode').value),{
     ...extra,titleInput:el('otherTitle').value.trim(),author:el('otherAuthor').value.split(';').map(s=>s.trim()).filter(Boolean).join('\n')
   });
-  return {open,reset,selected};
+  return {open,reset,selected,credits:()=>({collective:extra.collective,editorName:extra.editorName})};
 })();

@@ -3,7 +3,8 @@ const recordKey = 'Rekord (Baza książek v1)';
 const authorKey = 'Autorzy (JSON)';
 const imageKey = 'Miniatura JPEG (base64)';
 const detailFields = Object.entries(fields);
-const columns = [recordKey,'Miejsce','Lokalizacja','Tytuł',authorKey,'Kategoria','Rok wydania','ISBN','Link do okładki','Typ nośnika','Notatki',
+const creditColumns=['Praca zbiorowa','Pod redakcją'];
+const columns = [recordKey,'Miejsce','Lokalizacja','Tytuł',authorKey,...creditColumns,'Kategoria','Rok wydania','ISBN','Link do okładki','Typ nośnika','Notatki',
   ...detailFields.map(([,spec]) => spec.label),'ID pozycji','Dodano (ns)',imageKey,'SHA-256'];
 const backupPrefix = 'Baza-ksiazek-kopia-';
 let pendingRows;
@@ -25,7 +26,8 @@ async function encodeCatalog(current) {
     add({[recordKey]:n.parent ? 'Lokalizacja' : 'Miejsce','Miejsce':n.parent ? name(n.parent) : n.name,'Lokalizacja':n.parent ? n.name : ''});
   }
   for (const b of current.books) {
-    add({[recordKey]:'Pozycja','Tytuł':b.title,[authorKey]:JSON.stringify(b.authors || [b.author].filter(Boolean)),
+    add({[recordKey]:'Pozycja','Tytuł':b.title,[authorKey]:JSON.stringify(authorNames(b)),
+      'Praca zbiorowa':b.collective?'Tak':'','Pod redakcją':b.collective?b.editorName:'',
       'Typ nośnika':b.mediaType || 'Książka','Miejsce':name(b.placeId),'Lokalizacja':name(b.locationId),'ISBN':b.isbn,
       'Rok wydania':b.year,'Kategoria':b.category,'Notatki':b.notes,'Link do okładki':b.cover,'ID pozycji':b.id,
       'Dodano (ns)':b.createdNs || '0',[imageKey]:b.thumbnail,
@@ -69,7 +71,8 @@ async function decodeCatalog(source) {
   if (full) {
     const added=Object.values(itemFields).map(spec=>spec.label);
     const previous=columns.filter(name=>!added.includes(name));
-    if (![columns,previous].some(layout=>JSON.stringify(header)===JSON.stringify(layout))) throw Error('Nieznany nagłówek kopii.');
+    const old=columns.filter(name=>!creditColumns.includes(name));
+    if (![columns,previous,old,old.filter(name=>!added.includes(name))].some(layout=>JSON.stringify(header)===JSON.stringify(layout))) throw Error('Nieznany nagłówek kopii.');
     const end=rows.pop();
     if (end?.[0]!=='Koniec' || end.at(-1)!==await digest(rows.map(r=>JSON.stringify(r)+'\n').join('')))
       throw Error('Kopia jest niekompletna lub zmieniona. Sprawdź plik źródłowy.');
@@ -100,7 +103,8 @@ async function decodeCatalog(source) {
     }
     if (!id || ids.has(id)) throw Error('Brak lub powtórzenie ID pozycji.');
     ids.add(id);
-    items.push({place,location,book:{id,title:r['Tytuł'],author:authors.join(', '),authors,mediaType,category:r.Kategoria || '',
+    const collective=!!r['Pod redakcją'] || /^(tak|1|true)$/i.test(r['Praca zbiorowa']?.trim());
+    items.push({place,location,book:{id,collective,editorName:r['Pod redakcją'] || '',title:r['Tytuł'],author:authors.join(', '),authors,mediaType,category:r.Kategoria || '',
       year:r['Rok wydania'] || '',isbn:r.ISBN || '',notes:r.Notatki || '',cover:r['Link do okładki'] || '',
       thumbnail:r[imageKey] || '',createdNs:r['Dodano (ns)'] || '0',
       mediaDetails:Object.fromEntries(detailFields.map(([k,spec])=>[k,r[spec.label] || '']))}});
