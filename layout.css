@@ -137,7 +137,7 @@ html{scroll-padding-top:80px;scroll-padding-bottom:100px}
 }
 @media(max-height:500px){nav,.saveBar{position:static}}
 .saveBar{background:#f7f5ef}
-#options::after{content:"Baza książek · wersja 22";display:block;font-size:13px;text-align:center;color:var(--muted)}
+#options::after{content:"Baza książek · wersja 22.1";display:block;font-size:13px;text-align:center;color:var(--muted)}
 @media(max-width:760px){
  #shortcuts button span{display:grid;align-items:center;min-height:2.45em;text-wrap:balance}
  #shortcuts:has(#scanActions[hidden]) button{flex-direction:row}
@@ -193,3 +193,15 @@ html{scroll-padding-top:80px;scroll-padding-bottom:100px}
 #scanDialog.shooting #aiInfo{font-size:13px;color:var(--muted)}
 #seriesHint{max-height:4.5em;overflow:auto}
 #entry:has(#reviewPhoto:not([hidden])) #heading{display:none}
+
+#editionChoices{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+#editionChoices p{margin:4px 0 8px;color:var(--muted);font-size:13px}
+#choiceRows fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}
+#choiceRows legend{font-weight:600;font-size:14px;padding:0 0 4px}
+#choiceRows button{display:block;text-align:left;background:white;color:var(--ink);border-color:var(--line);padding:9px;white-space:pre-line}
+#choiceRows small{display:block;font-weight:400;margin-bottom:4px}
+#choiceRows button[aria-pressed=true]{background:#e8f0ea;border-color:var(--sage);color:#205137}
+#choiceRows button[aria-pressed=true] small::before{content:'✓ '}
+#scanDialog :is(#fallbackOCR,#isbnOnly){width:100%;margin:8px 0}
+#scanDialog #fallbackOCR{background:var(--sage)}
+#ocrStatus.uncertain{display:block;color:#844219;background:#fff0d6;border-radius:8px;padding:10px}

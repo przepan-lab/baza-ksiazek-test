@@ -1,8 +1,8 @@
 'use strict';
-// Local by default. AI requires an explicit mode and a separate Google ID token.
+// The mode is remembered on this device. The separate AI credential stays in memory.
 const coverReader=(()=>{
   let workerPromise, job=0, photo, url, target, progress, idleTimer;
-  let item=false;
+  let item=false,edition,readingSource='',uncertain=false;
   let original,extra={},results=new Map();
   function clearResults() {
     coverAI.cancel();
@@ -26,6 +26,11 @@ const coverReader=(()=>{
     el('reread').textContent=item?'Ponów rozpoznawanie':'Odczytaj ponownie w wybranym trybie';
   }
   function reset() {
+    edition=null;
+    readingSource='';
+    uncertain=false;
+    el('ocrStatus').classList.remove('uncertain');
+    el('fallbackOCR').hidden=el('isbnOnly').hidden=true;
     if (item) itemMode(false);
     clearResults();
     job++;
@@ -45,13 +50,15 @@ const coverReader=(()=>{
   function selected() {
     return photo && el('ocrKeep').checked ? photo : null;
   }
-  function open(captured) {
+  function open(captured,match) {
+    edition=match;
     stopCamera();
     clearLookup();
     if (!seriesActive) repeatCover=true;
     el('isbnTools').hidden=el('manualScan').hidden=true;
     el('scanHeading').textContent='Rozpoznaj okładkę';
     el('ocrPanel').hidden=el('applyText').hidden=el('otherEdition').hidden=false;
+    coverAI.showLogin();
     if (!el('scanCode').value && !el('isbnRow').hidden) el('scanCode').value=el('isbn').value;
     el('otherEdition').open=true;
     el('otherSearch').querySelector('button').textContent='Szukaj w BN';
@@ -99,6 +106,10 @@ const coverReader=(()=>{
         suggest(item);
       }));
     }
+    readingSource=result.ai?'Gemini':'OCR';
+    uncertain=seriesActive && !result.ai && !result.strong;
+    el('ocrStatus').classList.toggle('uncertain',uncertain);
+    if (uncertain) notice+='Niepewny odczyt OCR. Sprawdź dane lub ponów odczyt z Gemini. ';
     extra=result.extra||{};
     const labels={collective:'Praca zbiorowa',editorName:'Pod redakcją','media-publisher':'Wydawnictwo',year:'Rok',category:'Proponowana kategoria',notes:'Notatki'};
     el('aiDetails').textContent=Object.entries(extra).filter(([,v])=>v).map(([k,v])=>k==='collective'?labels[k]:labels[k]+' — '+v).join(' · ');
@@ -122,6 +133,10 @@ const coverReader=(()=>{
   function autoSearch() {
     if (el('autoBN').checked && el('otherTitle').value.trim()) el('otherSearch').requestSubmit();
   }
+  el('isbnOnly').onclick=()=>{
+    if (edition && photo) useEdition(isbn13(el('scanCode').value),edition.book,false,photo,edition.name);
+  };
+  el('fallbackOCR').onclick=()=>{if(original) read(original.file,original.fromEditor,true,true);};
   el('reread').onclick=()=>{if(original) read(original.file,original.fromEditor,true);};
   el('itemCurrent').onclick=()=>read(covers.itemPhoto(),true);
   async function identify(image,current) {
@@ -153,13 +168,17 @@ const coverReader=(()=>{
       el('applyText').textContent='Użyj tylko zdjęcia';
     }
   }
-  async function read(input,fromEditor=false,retry=false) {
+  async function read(input,fromEditor=false,retry=false,localOnce=false) {
+    readingSource='';
+    uncertain=false;
+    el('ocrStatus').classList.remove('uncertain');
+    el('fallbackOCR').hidden=el('isbnOnly').hidden=true;
     if (item) {
       el('itemResult').replaceChildren();
       el('itemResult').hidden=el('applyText').hidden=true;
       el('applyText').textContent='Uzupełnij puste pola';
     }
-    const mode=el('readMode').value;
+    const mode=localOnce?'local':el('readMode').value;
     if (!retry) clearResults();
     else coverAI.cancel();
     const keep=retry?el('ocrKeep').checked:!covers.hasCover();
@@ -193,6 +212,7 @@ const coverReader=(()=>{
         el('ocrKeepRow').hidden=seriesActive;
         el('ocrKeep').checked=seriesActive || keep;
       }
+      el('isbnOnly').hidden=!edition || !photo;
       const image=await sourceImage(url,fromEditor || item);
       if (current!==job) return;
       if (item) return await identify(image,current);
@@ -205,16 +225,21 @@ const coverReader=(()=>{
         el('ocrStatus').textContent='Gemini analizuje okładkę…';
         try {
           const result=await coverAI.analyse(image);
-          if (current!==job) return;
+          if (current!==job || mode!==el('readMode').value) return;
           if (partial) results.set('OCR',partial);
           suggest(result);
           autoSearch();
         } catch (e) {
           if (current!==job) return;
+          if (mode!==el('readMode').value) {
+            el('ocrStatus').textContent='Zmieniono tryb. Ponów odczyt tego zdjęcia.';
+            return;
+          }
+          el('fallbackOCR').hidden=false;
           const msg=e instanceof TypeError || e.name==='AbortError'?'Brak połączenia z AI.':e.message;
           const fallback=partial || results.get('OCR');
           if (fallback) suggest(fallback,msg+' Pokazuję OCR. ');
-          else el('ocrStatus').textContent=msg+' Możesz wybrać lokalny OCR i ponowić odczyt.';
+          else el('ocrStatus').textContent=msg+' Możesz ponowić odczyt lub użyć OCR dla tego zdjęcia.';
         }
       }
       if (mode==='ai') return await ai();
@@ -266,7 +291,8 @@ const coverReader=(()=>{
         progress=null;
         el('reread').hidden=!original;
         idleTimer=setTimeout(releaseWorker,90000);
-        if (seriesActive && photo && !el('autoBN').checked && results.size && el('otherTitle').value.trim())
+        if (seriesActive && photo && !el('autoBN').checked && readingSource &&
+            !uncertain && (edition || el('otherTitle').value.trim()))
           el('applyText').click();
       }
     }
@@ -287,8 +313,13 @@ const coverReader=(()=>{
     [a.value,b.value]=[b.value,a.value];
     resetOtherResults();
   };
-  el('applyText').onclick=()=>item?useEdition('',extra):useEdition(isbn13(el('scanCode').value),{
-    ...extra,titleInput:el('otherTitle').value.trim(),author:el('otherAuthor').value.split(';').map(s=>s.trim()).filter(Boolean).join('\n')
-  });
+  el('applyText').onclick=()=>{
+    if (item) return useEdition('',extra);
+    const code=isbn13(el('scanCode').value);
+    const fields={...extra,titleInput:el('otherTitle').value.trim(),
+      author:el('otherAuthor').value.split(';').map(s=>s.trim()).filter(Boolean).join('\n')};
+    if (!edition) return useEdition(code,fields,false,selected(),readingSource || 'Odczyt okładki');
+    applyCombinedEdition(code,edition,fields,photo,readingSource || 'Formularz');
+  };
   return {open,reset,selected,credits:()=>({collective:extra.collective,editorName:extra.editorName})};
 })();

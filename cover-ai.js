@@ -2,7 +2,12 @@
 const coverAI=(()=>{
   const mode=el('readMode'), login=el('aiLogin'), info=el('aiInfo');
   let credential='',controller,initialized=false;
+  const preference='baza-ksiazek-odczyt-okladki';
   let item=false;
+  try {
+    const saved=localStorage.getItem(preference);
+    mode.value=['local','auto','ai'].includes(saved)?saved:'ai';
+  } catch {mode.value='ai';}
   function showLogin() {
     login.hidden=(!item && mode.value==='local')||!!credential;
     info.textContent=!item && mode.value==='local'?'Odczyt na tym urządzeniu.':
@@ -10,7 +15,7 @@ const coverAI=(()=>{
       ' zdjęcie trafi przez Cloudflare do Gemini. Mogą obowiązywać opłaty i limity API.'+
       (credential?'':' Potwierdź konto Google dla AI.');
     el('aiLogout').hidden=!credential;
-    if (login.hidden || initialized) return;
+    if (login.hidden || initialized || el('ocrPanel').hidden) return;
     if (!window.google?.accounts?.id) {
       login.textContent='Logowanie AI niedostępne. Odśwież stronę lub wybierz lokalny OCR.';
       return;
@@ -22,9 +27,14 @@ const coverAI=(()=>{
     initialized=true;
   }
   function cancel(){controller?.abort();controller=null;}
-  function logout(){cancel();credential='';mode.value='local';showLogin();}
+  function logout(){cancel();credential='';showLogin();}
   el('aiLogout').onclick=logout;
-  mode.onchange=()=>{cancel();showLogin();};
+  mode.onchange=()=>{
+    cancel();
+    try {localStorage.setItem(preference,mode.value);} catch { /* Session only. */ }
+    showLogin();
+  };
+  document.querySelector('script[src*="accounts.google.com/gsi/client"]').addEventListener('load',showLogin);
   showLogin();
   async function analyse(image,object=false) {
     if (!credential) throw Error('Potwierdź konto Google dla AI i ponów odczyt.');
@@ -101,5 +111,5 @@ const coverAI=(()=>{
         notes:data.series?'Seria — '+data.series:''}};
     } finally {clearTimeout(timer);if(controller===current) controller=null;}
   }
-  return {cancel,logout,analyse,setItem(active){item=active;showLogin();}};
+  return {cancel,logout,analyse,showLogin,setItem(active){item=active;showLogin();}};
 })();

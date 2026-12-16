@@ -3,7 +3,11 @@ let seriesActive = false;
 let repeatCover=false;
 function setSeries(active) {
   seriesActive = active;
-  if (!active) clearReview();
+  if (!active) {
+    clearReview();
+    el('choiceRows').replaceChildren();
+    el('editionChoices').hidden=true;
+  }
   el('endSeries').hidden = !active;
   el('repeatRow').hidden=active || Boolean(editing);
   el('saveLabel').textContent = active ? 'Zapisz i skanuj następną' : saveCaption();
@@ -479,6 +483,7 @@ function beginPhoto(code,retake=false) {
   scanDialog.classList.add('shooting');
   el('shootRow').hidden=el('seriesHint').hidden=false;
   el('ocrPanel').hidden=retake;
+  if (!retake) coverAI.showLogin();
   el('scanHeading').textContent=code && !retake?'2 z 2 · Zrób zdjęcie okładki':'Zrób zdjęcie okładki';
   el('scanCode').value=code;
   el('scanMsg').textContent='';
@@ -519,12 +524,12 @@ async function processPhoto(turn,file) {
   }
   if (stage!==turn) return;
   const match=bestMatch(turn);
-  if (match) {
+  if (match && el('readMode').value==='local') {
     useEdition(turn.code,match.book,false,file,match.name);
   } else {
     endPhotoStage();
     el('seriesModes').hidden=true;
-    coverReader.open(file);
+    coverReader.open(file,match);
   }
 }
 el('withCode').onclick=beginBarcode;
@@ -561,3 +566,52 @@ el('retake').onclick=()=>{
   scanDialog.classList.add('series');
   beginPhoto(isbn13(el('isbn').value),true);
 };
+
+// Prefer the ISBN record for overlapping fields until the user chooses otherwise.
+function applyCombinedEdition(code,edition,cover,photo,source) {
+  const merged={...cover},differences=[];
+  const labels={titleInput:'Tytuł',author:'Autorzy',year:'Rok wydania',
+    'media-publisher':'Wydawnictwo',category:'Kategoria'};
+  const comparable=value=>String(value).normalize('NFC').toLocaleLowerCase('pl').trim().replace(/\s+/g,' ');
+  for (const [key,label] of Object.entries(labels)) {
+    const catalogValue=edition.book[key]?.trim();
+    if (!catalogValue || el(key).disabled) continue;
+    merged[key]=catalogValue;
+    if (cover[key]?.trim() && comparable(cover[key])!==comparable(catalogValue))
+      differences.push({key,label,catalogValue,coverValue:cover[key]});
+  }
+  useEdition(code,merged,false,photo,edition.name+' + '+source);
+  const panel=el('choiceRows');
+  panel.replaceChildren();
+  el('editionChoices').hidden=!differences.length;
+  for (const {key,label,catalogValue,coverValue} of differences) {
+    const group=document.createElement('fieldset');
+    group.dataset.field=key;
+    const legend=document.createElement('legend');
+    legend.textContent=label;
+    group.append(legend);
+    for(const [name,value] of [[edition.name,catalogValue],[source,coverValue]]) {
+      const button=action('',()=>{
+        if(key==='author') fillAuthors(authorNames({author:value}));
+        else el(key).value=value;
+        el(key).dispatchEvent(new Event('input',{bubbles:true}));
+      });
+      const caption=document.createElement('small');
+      caption.textContent=name;
+      button.append(caption,value);
+      button.dataset.value=value;
+      group.append(button);
+    }
+    panel.append(group);
+  }
+  updateSourceChoices();
+}
+function updateSourceChoices() {
+  for(const group of el('choiceRows').children) {
+    const key=group.dataset.field;
+    const value=key==='author'?enteredAuthors().join('\n'):el(key).value;
+    for(const button of group.querySelectorAll('button'))
+      button.setAttribute('aria-pressed',String(value===button.dataset.value));
+  }
+}
+el('form').addEventListener('input',updateSourceChoices);
