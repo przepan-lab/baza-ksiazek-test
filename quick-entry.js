@@ -1,8 +1,9 @@
 'use strict';
 let seriesActive = false;
-let repeatCamera = false, repeatCover=false;
+let repeatCover=false;
 function setSeries(active) {
   seriesActive = active;
+  if (!active) clearReview();
   el('endSeries').hidden = !active;
   el('repeatRow').hidden=active || Boolean(editing);
   el('saveLabel').textContent = active ? 'Zapisz i skanuj następną' : saveCaption();
@@ -36,33 +37,59 @@ function clearLookup() {
 function startScan(series,byCover=false) {
   stopCamera(); clearLookup();
   setSeries(series);
-  repeatCamera=false;
   repeatCover=byCover;
   el('scanHeading').textContent=series?'Skanuj seryjnie':'Skanuj ISBN';
   el('scanCode').value=editing ? el('isbn').value : '';
   el('scanMsg').textContent=series?'Po zapisaniu pozycji możesz zeskanować następną.':'';
   el('barcodePhoto').value='';
   scanDialog.showModal();
-  if (byCover) coverReader.open();
+  if (series) {
+    scanDialog.classList.add('series');
+    el('seriesModes').hidden=false;
+    if (byCover) beginPhoto('');
+    else beginBarcode();
+  } else if (byCover) coverReader.open();
   else el('cameraBtn').focus();
 }
 function dismissScan() {
+  endPhotoStage();
+  scanDialog.classList.remove('series');
+  el('seriesModes').hidden=true;
   stopCamera(); clearLookup();
   coverReader.reset();
   scanDialog.close();
 }
-function finishScan() { setSeries(false); dismissScan(); }
+function finishScan() { if (!retaking) setSeries(false); dismissScan(); }
 el('singleScan').onclick=()=>startScan(false);
-el('seriesScan').onclick=()=>startScan(true);
+el('seriesScan').onclick=()=>{
+  if (!token && !outbox.ready) {
+    el('status').textContent='Połącz się z Google przed rozpoczęciem serii.';
+    el('login').focus();
+    return;
+  }
+  if (draftDirty || covers.hasCover() || el('titleInput').value || enteredAuthors().length) {
+    if (!confirm('Rozpocząć serię i wyczyścić niezapisany formularz?')) return;
+    const type=el('mediaType').value,place=el('place').value,location=el('location').value;
+    openForm();
+    el('mediaType').value=type;profileForm();fillLocation(place,location);
+  }
+  startScan(true);
+};
 el('closeScan').onclick=finishScan;
 scanDialog.oncancel=e=>{e.preventDefault();finishScan();};
 document.addEventListener('book-form-reset',()=>{setSeries(false); if(scanDialog.open) dismissScan();});
 window.addEventListener('pagehide',stopCamera);
-function useEdition(code,book={},other=false) {
-  const photo=coverReader.selected();
+function useEdition(code,book={},other=false,photo=coverReader.selected(),source='Odczyt okładki') {
+  if(seriesActive && !photo && !covers.hasPhoto()){
+    el('ocrStatus').textContent='Dodaj zdjęcie okładki przed przejściem dalej.';
+    return;
+  }
   const credits=coverReader.credits();
   dismissScan();
-  if (photo) covers.attach(photo);
+  if (photo) {
+    covers.attach(photo);
+    if (seriesActive) showReview(photo,source,code);
+  }
   if (code) { el('isbn').value=code; covers.isbnChanged(); }
   const {author,collective=credits.collective,editorName=credits.editorName,...metadata}=book;
   if (author && !enteredAuthors().length) fillAuthors(authorNames({author}));
@@ -76,10 +103,11 @@ function useEdition(code,book={},other=false) {
     if (value && !el(id).value.trim()) el(id).value=value;
   }
   draftId=undefined;
-  el('more').open=true;
+  el('more').open=!seriesActive;
   el('status').textContent=other ?
     'Zachowano ISBN '+code+'. Opis może dotyczyć innego wydania. Sprawdź rok i wydawnictwo przed zapisem.' :
     'Sprawdź dane i zatwierdź przyciskiem „'+el('save').textContent+'”.';
+  if (seriesActive) {el('reviewPhoto').scrollIntoView({block:'start'});return;}
   if (matchMedia('(pointer:fine)').matches) el('titleInput').focus();
   else el('titleInput').scrollIntoView({block:'center'});
 }
@@ -189,18 +217,8 @@ el('otherSearch').onsubmit=async e=>{
     if (controller===otherLookup) msg.textContent='Nie udało się pobrać wyników z BN. Spróbuj ponownie lub wpisz dane ręcznie.';
   } finally {clearTimeout(timeout);}
 };
-async function findEdition(code) {
-  stopCamera(); clearLookup();
-  if (!code) { el('scanMsg').textContent='Sprawdź numer ISBN i jego cyfrę kontrolną.';return; }
-  el('scanCode').value=code;
-  el('otherTitle').value=el('titleInput').value.slice(0,160);
-  el('otherAuthor').value=enteredAuthors()[0] || '';
-  el('otherEdition').hidden=false;
-  el('scanMsg').textContent='Szukam wydania…';
+function editionSources(code,controller) {
   const bn='https://data.bn.org.pl/api/bibs.json?isbnIssn='+code+'&limit=5';
-  const controller=new AbortController();lookup=controller;
-  const record=covers.editionRecord(code,controller.signal);
-  const failures=[];
   async function get(url) {
     const response=await fetch(url,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});
     if (!response.ok) throw Object.assign(Error(),{status:response.status});
@@ -227,6 +245,21 @@ async function findEdition(code) {
       if (b) return {titleInput:b.title,author:b.authors?.join('\n'),year:b.publishedDate?.match(/\d{4}/)?.[0],category:b.categories?.[0],'media-publisher':b.publisher};
     }]
   ];
+  return sources;
+}
+async function findEdition(code) {
+  if (seriesActive && code) return beginPhoto(code);
+  stopCamera(); clearLookup();
+  if (!code) { el('scanMsg').textContent='Sprawdź numer ISBN i jego cyfrę kontrolną.';return; }
+  el('scanCode').value=code;
+  el('otherTitle').value=el('titleInput').value.slice(0,160);
+  el('otherAuthor').value=enteredAuthors()[0] || '';
+  el('otherEdition').hidden=false;
+  el('scanMsg').textContent='Szukam wydania…';
+  const controller=new AbortController();lookup=controller;
+  const record=covers.editionRecord(code,controller.signal);
+  const failures=[];
+  const sources=editionSources(code,controller);
   el('editions').append(action('Użyj samego ISBN',()=>useEdition(code)));
   const timeout=setTimeout(()=>controller.abort(),9000);
   const tasks=sources.map(async ([name,load])=>{
@@ -268,7 +301,6 @@ el('scanCode').oninput=()=>{clearLookup();el('scanMsg').textContent='';};
 function acceptBarcode(session, raw) {
   const code = isbn13(raw);
   if (!code || session !== cameraSession) return;
-  repeatCamera = seriesActive;
   findEdition(code);
 }
 
@@ -292,7 +324,7 @@ async function nativeScan(video, session) {
 
 async function startCamera(selected = '') {
   stopCamera();
-  clearLookup();
+  if (!stage) clearLookup();
   const session = cameraSession;
   const video = el('scanVideo');
   video.hidden = false;
@@ -315,6 +347,7 @@ async function startCamera(selected = '') {
     video.srcObject = stream;
     await video.play();
     if (session !== cameraSession) return;
+    if (stage) {el('scanMsg').textContent='';return;}
     el('scanMsg').textContent = 'Ustaw cały kod pośrodku obrazu. Zostaw jasne marginesy po obu stronach.';
     nativeScan(video,session);
     const {createIsbnScanner} = await import('./isbn-scanner.js');
@@ -341,6 +374,7 @@ async function startCamera(selected = '') {
   } catch (error) {
     if (session !== cameraSession) return;
     stopCamera();
+    if (stage) {el('scanMsg').textContent='Użyj przycisku zdjęcia lub wybierz plik.';return;}
     el('scanMsg').textContent = error.name === 'NotAllowedError'
       ? 'Zezwól tej stronie na dostęp do aparatu w ustawieniach przeglądarki.'
       : 'Skaner przerwał pracę. Włącz aparat ponownie lub wybierz zdjęcie kodu.';
@@ -381,4 +415,149 @@ el('barcodePhoto').onchange=async()=>{
     else el('scanMsg').textContent='Nie odczytano kodu. Wybierz ostrzejsze zdjęcie lub wpisz ISBN.';
   } catch {if(session===cameraSession) el('scanMsg').textContent='Nie udało się odczytać zdjęcia. Wpisz ISBN.';}
   finally {bitmap?.close();decoder?.close();el('barcodePhoto').value='';}
+};
+
+// The barcode and the cover belong to a single turn of the series. Invalidate
+// old detector callbacks without stopping the rear camera between the two.
+let stage=null, reviewURL='', retaking=false;
+function clearReview() {
+  if (reviewURL) URL.revokeObjectURL(reviewURL);
+  reviewURL='';
+  el('reviewThumb').removeAttribute('src');
+  el('reviewPhoto').hidden=true;
+}
+function showReview(file,source,code) {
+  clearReview();
+  el('reviewThumb').src=reviewURL=URL.createObjectURL(file);
+  el('reviewPhoto').hidden=false;
+  el('seriesSource').textContent=[source,code && 'ISBN '+code].filter(Boolean).join(' · ');
+}
+el('framing').addEventListener('cover-reset',clearReview);
+el('framing').addEventListener('cover-preview',event=>{
+  if (!seriesActive) return;
+  const thumb=document.createElement('canvas');
+  thumb.width=156;thumb.height=208;
+  thumb.getContext('2d').drawImage(event.detail,0,0,156,208);
+  el('reviewThumb').src=thumb.toDataURL('image/jpeg',.9);
+  if (el('reviewPhoto').hidden) {
+    el('reviewPhoto').hidden=false;
+    el('seriesSource').textContent='Nowe zdjęcie';
+  }
+});
+function endPhotoStage() {
+  stage?.controller.abort();
+  clearTimeout(stage?.timer);
+  stage=null;
+  scanDialog.classList.remove('shooting');
+  el('shootRow').hidden=el('seriesHint').hidden=true;
+  el('ocrPanel').hidden=true;
+  el('shutter').disabled=el('seriesFile').disabled=false;
+  el('seriesUpload').value=el('seriesCapture').value='';
+  retaking=false;
+}
+function seriesMode(noISBN) {
+  repeatCover=noISBN;
+  el('withCode').setAttribute('aria-pressed',String(!noISBN));
+  el('withoutCode').setAttribute('aria-pressed',String(noISBN));
+  scanDialog.scrollTop=0;
+}
+function beginBarcode() {
+  endPhotoStage();
+  seriesMode(false);
+  el('scanCode').value='';
+  el('scanHeading').textContent='1 z 2 · Skanuj ISBN';
+  startCamera();
+}
+function beginPhoto(code,retake=false) {
+  endPhotoStage();
+  retaking=retake;
+  cameraSession++;
+  scanner?.close();scanner=null;
+  clearLookup();
+  const turn=stage={code,controller:new AbortController(),matches:[]};
+  if (!retake) seriesMode(!code);
+  scanDialog.classList.add('shooting');
+  el('shootRow').hidden=el('seriesHint').hidden=false;
+  el('ocrPanel').hidden=retake;
+  el('scanHeading').textContent=code && !retake?'2 z 2 · Zrób zdjęcie okładki':'Zrób zdjęcie okładki';
+  el('scanCode').value=code;
+  el('scanMsg').textContent='';
+  el('seriesHint').textContent=retake?'Zachowam wprowadzone dane.':
+    code?'ISBN '+code+' · Szukam danych. Możesz już zrobić zdjęcie.':'Jedno zdjęcie do odczytu danych i zapisania okładki.';
+  if (!stream || stream.getVideoTracks()[0]?.readyState!=='live') startCamera();
+  if (!code || retake) return;
+  turn.timer=setTimeout(()=>turn.controller.abort(),8500);
+  turn.lookup=Promise.all(editionSources(code,turn.controller).map(async([name,load],i)=>{
+    try {
+      const book=await load();
+      if(stage!==turn || !book?.titleInput?.trim()) return;
+      turn.matches[i]={book,name};
+      const best=bestMatch(turn);
+      el('seriesHint').textContent='ISBN '+code+' · '+best.book.titleInput;
+    } catch { /* The same photo can provide missing metadata. */ }
+  })).then(()=>{
+    clearTimeout(turn.timer);
+    if(stage===turn && !bestMatch(turn)) el('seriesHint').textContent='ISBN '+code+' · Spróbuję odczytać dane z okładki.';
+  });
+}
+function bestMatch(turn) {
+  return turn.matches.find(m=>m?.book.author) || turn.matches.find(Boolean);
+}
+async function processPhoto(turn,file) {
+  if (!file || stage!==turn) return;
+  el('shutter').disabled=el('seriesFile').disabled=true;
+  stopCamera();
+  if (retaking) {
+    dismissScan();
+    covers.attach(file);
+    showReview(file,'Nowe zdjęcie',turn.code);
+    return;
+  }
+  if (turn.lookup && !bestMatch(turn)) {
+    el('seriesHint').textContent='Zdjęcie gotowe. Sprawdzam ISBN…';
+    await Promise.race([turn.lookup,new Promise(resolve=>setTimeout(resolve,2200))]);
+  }
+  if (stage!==turn) return;
+  const match=bestMatch(turn);
+  if (match) {
+    useEdition(turn.code,match.book,false,file,match.name);
+  } else {
+    endPhotoStage();
+    el('seriesModes').hidden=true;
+    coverReader.open(file);
+  }
+}
+el('withCode').onclick=beginBarcode;
+el('isbn').addEventListener('input',()=>{
+  if (!el('reviewPhoto').hidden) el('seriesSource').textContent='Zdjęcie egzemplarza';
+});
+el('withoutCode').onclick=()=>beginPhoto('');
+el('seriesFile').onclick=()=>el('seriesUpload').click();
+for (const id of ['seriesUpload','seriesCapture']) el(id).onchange=()=>{
+  const file=el(id).files[0];
+  el(id).value='';
+  if (stage && file) processPhoto(stage,file);
+};
+el('shutter').onclick=()=>{
+  const turn=stage,video=el('scanVideo');
+  if (!turn) return;
+  if (!stream || video.readyState<2 || !video.videoWidth) return el('seriesCapture').click();
+  const canvas=document.createElement('canvas');
+  canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+  canvas.getContext('2d').drawImage(video,0,0);
+  el('shutter').disabled=el('seriesFile').disabled=true;
+  canvas.toBlob(file=>{
+    if (stage!==turn) return;
+    if(file) processPhoto(turn,file);
+    else {
+      el('shutter').disabled=el('seriesFile').disabled=false;
+      el('scanMsg').textContent='Powtórz zdjęcie lub wybierz plik.';
+    }
+  },'image/jpeg',.95);
+};
+el('seeFrame').onclick=()=>el('framing').scrollIntoView({block:'center'});
+el('retake').onclick=()=>{
+  scanDialog.showModal();
+  scanDialog.classList.add('series');
+  beginPhoto(isbn13(el('isbn').value),true);
 };

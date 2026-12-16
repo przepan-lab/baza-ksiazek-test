@@ -551,6 +551,7 @@ const covers = (() => {
     removed=false;
     editor?.reset();
     source=null;
+    el('framing').dispatchEvent(new Event('cover-reset'));
     syncButton();
     clear(el('oldCover'));
     el('oldCover').replaceChildren();
@@ -575,7 +576,7 @@ const covers = (() => {
     clear(el('oldCover'));
     el('oldCover').replaceChildren();
     try {
-      const {coverPerspective}=await import('./cover-perspective.js?v=19.2');
+      const {coverPerspective}=await import('./cover-perspective.js?v=22');
       if (current!==generation) return;
       editor ||= coverPerspective(el('framing'),changed);
       lastItem=el('mediaType').value==='Inne';

@@ -129,6 +129,7 @@ export function coverPerspective(panel, change) {
     const ratio = aspect();
     const result = corrected || turns || ratio ? rectified(600, ratio) : image;
     contain(preview, result);
+    panel.dispatchEvent(new CustomEvent('cover-preview',{detail:preview}));
     dirty = false;
 
     if (notify) change();

@@ -45,11 +45,10 @@ const coverReader=(()=>{
   function selected() {
     return photo && el('ocrKeep').checked ? photo : null;
   }
-  function open() {
+  function open(captured) {
     stopCamera();
     clearLookup();
-    repeatCamera=false;
-    repeatCover=true;
+    if (!seriesActive) repeatCover=true;
     el('isbnTools').hidden=el('manualScan').hidden=true;
     el('scanHeading').textContent='Rozpoznaj okładkę';
     el('ocrPanel').hidden=el('applyText').hidden=el('otherEdition').hidden=false;
@@ -67,6 +66,7 @@ const coverReader=(()=>{
       el('otherEdition').hidden=el('applyText').hidden=true;
       return;
     }
+    if (captured instanceof Blob) {read(captured);return;}
     const current=covers.currentPhoto();
     if (current) read(current,true);
   }
@@ -190,8 +190,8 @@ const coverReader=(()=>{
       el('ocrImage').hidden=false;
       if (!fromEditor) {
         photo=file;
-        el('ocrKeepRow').hidden=false;
-        el('ocrKeep').checked=keep;
+        el('ocrKeepRow').hidden=seriesActive;
+        el('ocrKeep').checked=seriesActive || keep;
       }
       const image=await sourceImage(url,fromEditor || item);
       if (current!==job) return;
@@ -266,6 +266,8 @@ const coverReader=(()=>{
         progress=null;
         el('reread').hidden=!original;
         idleTimer=setTimeout(releaseWorker,90000);
+        if (seriesActive && photo && !el('autoBN').checked && results.size && el('otherTitle').value.trim())
+          el('applyText').click();
       }
     }
   }

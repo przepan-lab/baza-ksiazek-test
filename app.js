@@ -569,6 +569,11 @@ el('form').oninput = event => {
 };
 el('form').onsubmit = event => {
   event.preventDefault();
+  if (seriesActive && !covers.hasPhoto()) {
+    progressText('Dodaj zdjęcie okładki, aby zapisać tę pozycję w serii.');
+    el('takeCover').focus();
+    return;
+  }
   if (covers.isPending()) {
     el('status').textContent='Poczekaj na podgląd lub pomiń pobieranie okładki.';
     el('coverLookup').focus();
@@ -622,7 +627,7 @@ el('form').onsubmit = event => {
       showCatalog(confirmed);
       if (needsUpload) await cleanRevisions(current,confirmed);
     }
-    const series = seriesActive, resumeCamera = repeatCamera, resumeCover=repeatCover;
+    const series = seriesActive, resumeCover=repeatCover;
     const keep=!editing && el('repeat').checked;
     const edited=Boolean(editing);
     const savedPlace = el('place').value, savedLocation = el('location').value, savedType = el('mediaType').value;
@@ -638,7 +643,6 @@ el('form').onsubmit = event => {
     window.scrollTo(0,0);
     if (series) {
       startScan(true,resumeCover);
-      if (resumeCamera && !resumeCover) el('cameraBtn').click();
     } else if (matchMedia('(pointer:fine)').matches) el('titleInput').focus({preventScroll:true});
   },local);
 };
