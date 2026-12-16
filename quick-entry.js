@@ -5,7 +5,7 @@ function setSeries(active) {
   seriesActive = active;
   el('endSeries').hidden = !active;
   el('repeatRow').hidden=active || Boolean(editing);
-  el('saveLabel').textContent = active ? 'Zapisz i skanuj następną' : 'Zapisz na Dysku';
+  el('saveLabel').textContent = active ? 'Zapisz i skanuj następną' : saveCaption();
 }
 el('endSeries').onclick = () => setSeries(false);
 let cameraSession = 0;

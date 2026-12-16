@@ -49,11 +49,12 @@ const covers = (() => {
     el('folderLink').hidden=false;
     return id;
   }
-  async function saveImage(parent,book,jpeg,legacy) {
+  async function saveImage(parent,book,jpeg,legacy,queueId) {
     const boundary=crypto.randomUUID();
     const title=book.title.replace(/[\\/\x00-\x1f]/g,' ').trim().slice(0,120) || 'Okładka';
     const name=title+' — '+boundary.slice(0,8)+'.jpg';
     const metadata={name,parents:[parent],mimeType:'image/jpeg'};
+    if (queueId) metadata.appProperties={queueId};
     if (legacy) metadata.appProperties={oldCover:legacy};
     const body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',JSON.stringify(metadata),
       '\r\n--'+boundary+'\r\nContent-Type: image/jpeg\r\n\r\n',jpeg,'\r\n--'+boundary+'--\r\n']);
@@ -617,7 +618,11 @@ const covers = (() => {
       el('coverInfo').textContent='Po zapisie zdjęcie zniknie z pozycji. Plik pozostanie na Dysku.';
     };
   }
-  async function apply(book) {
+  async function uploadQueued(parent,book,jpeg) {
+    const id=await findFile(parent,'queueId',book.id,'image/jpeg');
+    return id ? driveLink(id) : saveImage(parent,book,jpeg,null,book.id);
+  }
+  async function apply(book,local=false) {
     if (!removed && !source) return;
     if (source && !uploaded) {
       if (candidate && candidate.code!==isbn13(book.isbn)) throw Error('Sprawdź numer ISBN okładki.');
@@ -628,6 +633,7 @@ const covers = (() => {
       }
       if (!candidate && !editor) throw Error('Poczekaj na podgląd okładki lub cofnij zmianę.');
       const jpeg=candidate?.jpeg || await editor.jpeg();
+      if (local) return jpeg;
       uploaded=await saveImage(await coverFolder(),book,jpeg);
     }
     book.cover=removed ? '' : uploaded;
@@ -637,7 +643,7 @@ const covers = (() => {
     if (removed || source) return null;
     return privateId.exec(original?.cover)?.[1] || driveId.exec(original?.cover)?.[1];
   }
-  return {init,attach,
+  return {init,attach,coverFolder,uploadQueued,
     hasPhoto:()=>Boolean((source && !candidate && editor) || savedPhotoId()),
     itemPhoto:()=>savedPhotoId()?load(savedPhotoId()):editor?.jpeg(),
     currentPhoto:()=>source && !candidate && editor ? editor.jpeg() : null,

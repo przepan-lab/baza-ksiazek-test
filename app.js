@@ -30,8 +30,14 @@ function progressText(text) {
 }
 
 
+let outbox;
+function saveCaption() {
+  return !editing && outbox?.ready ? 'Zapisz i synchronizuj' : 'Zapisz na Dysku';
+}
 function controls() {
-  el('save').disabled = el('refresh').disabled = !token || busy;
+  el('refresh').disabled = !token || busy;
+  el('save').disabled = busy || (!token && (Boolean(editing) || !outbox?.ready));
+  if (el('endSeries').hidden) el('saveLabel').textContent=saveCaption();
   el('loginText').textContent = token?'Zmień konto':'Połącz z Google';
   el('login').classList.toggle('connected',Boolean(token));
   el('login').disabled = el('client').disabled = busy;
@@ -39,26 +45,31 @@ function controls() {
   el('backupTools').disabled = busy || !token;
   el('copyCovers').disabled = busy || !token || !canWriteCovers;
   el('placeTools').disabled = busy || !token;
+  outbox?.display();
 }
 
-async function task(action) {
+async function task(action,allowDuringSync=false) {
   if (busy) return;
   busy = true;
   controls();
-  try { await action(); }
+  try {
+    if (!allowDuringSync) await outbox?.idle();
+    await action();
+  }
   catch (error) { el('status').textContent = error.message; if(saving) el('saveInfo').textContent=error.message; }
-  finally { saving=false; busy = false; controls(); }
+  finally { saving=false; busy = false; controls(); outbox?.wake(); }
 }
 
 async function request(url, options = {}) {
   const headers = new Headers(options.headers);
   const sessionToken = token;
+  if (!sessionToken) throw Error('Połącz ponownie konto Google.');
   headers.set('Authorization', 'Bearer ' + sessionToken);
   const stage = url.includes('/upload/') ? 'wysyłanie książki' :
     url.includes('/revisions') ? 'odczyt historii zapisów' : 'odczyt katalogu';
   let response;
   try {
-    response = await fetch(url, {...options, headers, cache:'no-store'});
+    response = await fetch(url, {signal:AbortSignal.timeout?.(45000),...options, headers, cache:'no-store'});
   } catch {
     throw Error('Brak odpowiedzi Dysku Google (' + stage + '). Sprawdź połączenie i ponów próbę.');
   }
@@ -427,6 +438,7 @@ function openForm(book) {
   }
   profileForm();
   el('more').open = Boolean(book);
+  controls();
 }
 el('cancel').onclick = () => {openForm();page('collection');};
 profileForm();
@@ -526,14 +538,16 @@ el('login').onclick = () => task(async () => {
         const scopes=(r.scope || '').split(/\s+/);
         if (!r.access_token || !scopes.includes(catalogScope))
           return reject(Error('Aby otworzyć katalog, zezwól na dostęp do danych aplikacji na Dysku Google.'));
-        canWriteCovers=scopes.includes(fileScope);
-        resolve(r.access_token);
+        resolve({value:r.access_token,covers:scopes.includes(fileScope)});
       },
       error_callback:() => reject(Error('Logowanie przerwane.'))
     }).requestAccessToken({prompt:'select_account'});
   });
+  await outbox.idle();
   localStorage.setItem('test-client-id', client);
-  token=nextToken;
+  outbox.disconnect();
+  token=nextToken.value;
+  canWriteCovers=nextToken.covers;
   sessionExpired=false;
   revisionCache.clear();
   cachedFileId = undefined;
@@ -546,7 +560,8 @@ el('login').onclick = () => task(async () => {
   draftId = undefined;
   el('settings').open = false;
   await refresh();
-});
+  await outbox.connect(client);
+},true);
 el('form').oninput = event => {
   draftId=undefined;
   if (!['repeat','place','location','mediaType'].includes(event.target.id)) draftDirty=true;
@@ -559,13 +574,14 @@ el('form').onsubmit = event => {
     el('coverLookup').focus();
     return;
   }
+  const local=!editing && outbox.ready;
   task(async () => {
     saving=true;
-    progressText('Sprawdzam katalog…');
+    progressText(local?'Zapisuję na urządzeniu…':'Sprawdzam katalog…');
     const title = el('titleInput').value.trim();
     if (!title) throw Error(el('mediaType').value==='Inne'?'Wpisz nazwę przedmiotu.':'Wpisz tytuł książki.');
     draftId ||= crypto.randomUUID();
-    const current = await read();
+    const current = local ? catalog : await read();
     const id = editing?.id || draftId;
     const existing = current.books.find(book => book.id === id);
     const needsUpload = existing?.changeId !== draftId;
@@ -588,17 +604,24 @@ el('form').onsubmit = event => {
         mediaDetails,revision:(existing?.revision || 0)+1,changeId:draftId};
       for (const key of ['isbn','year','category','notes']) book[key] = el(key).value.trim();
       if (book.mediaType==='Inne' && !existing?.isbn) book.isbn='';
-      progressText('Zapisuję na Dysku…');
-      await covers.apply(book);
-      if (existing) current.books[current.books.indexOf(existing)] = book;
-      else current.books.push(book);
-      await uploadCatalog(current);
+      if (local) {
+        const jpeg=await covers.apply(book,true);
+        await outbox.add(book,jpeg,current.id);
+      } else {
+        progressText('Zapisuję na Dysku…');
+        await covers.apply(book);
+        if (existing) current.books[current.books.indexOf(existing)] = book;
+        else current.books.push(book);
+        await uploadCatalog(current);
+      }
     }
-    progressText('Potwierdzam zapis…');
-    const confirmed = await read();
-    if (!confirmed.books.some(book => book.id === id && book.changeId === draftId)) throw Error('Dysk nie potwierdził wpisu. Ponów zapis.');
-    showCatalog(confirmed);
-    if (needsUpload) await cleanRevisions(current,confirmed);
+    if (!local) {
+      progressText('Potwierdzam zapis…');
+      const confirmed = await read();
+      if (!confirmed.books.some(book => book.id === id && book.changeId === draftId)) throw Error('Dysk nie potwierdził wpisu. Ponów zapis.');
+      showCatalog(confirmed);
+      if (needsUpload) await cleanRevisions(current,confirmed);
+    }
     const series = seriesActive, resumeCamera = repeatCamera, resumeCover=repeatCover;
     const keep=!editing && el('repeat').checked;
     const edited=Boolean(editing);
@@ -609,7 +632,7 @@ el('form').onsubmit = event => {
       profileForm();
       fillLocation(savedPlace,savedLocation);
     }
-    progressText('Zapisano na Dysku.');
+    progressText(local?'Zapisano na urządzeniu.':'Zapisano na Dysku.');
     if (el('entry').hidden) return;
     if (edited) {page('collection');return;}
     window.scrollTo(0,0);
@@ -617,7 +640,7 @@ el('form').onsubmit = event => {
       startScan(true,resumeCover);
       if (resumeCamera && !resumeCover) el('cameraBtn').click();
     } else if (matchMedia('(pointer:fine)').matches) el('titleInput').focus({preventScroll:true});
-  });
+  },local);
 };
 
 async function uploadCatalog(current) {
@@ -716,6 +739,7 @@ function changeNode(node,parent,remove=false) {
     const active = current.nodes.filter(n => !n.deleted);
     if (node && !active.some(n => n.id === node.id && n.changeId === node.changeId) ||
         parent && !active.some(n => n.id === parent)) throw Error('Lista miejsc zmieniła się. Odśwież katalog.');
+    if (remove && await outbox.uses(node.id)) throw Error('Ta lokalizacja lub miejsce ma oczekujące wpisy. Najpierw zsynchronizuj kolejkę.');
     if (remove && (active.some(n => n.parent === node.id) ||
         current.books.some(b => b.placeId === node.id || b.locationId === node.id)))
       throw Error('Najpierw przenieś przypisane pozycje i usuń puste lokalizacje.');
