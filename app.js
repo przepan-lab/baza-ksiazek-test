@@ -144,7 +144,9 @@ async function read(retry = true) {
     if ((books.get(key)?.revision || 0)>marker.revision) deletions.delete(key);
     else books.delete(key);
   }
-  return {id,books:[...books.values()],nodes:[...nodes.values()],deletedBooks:[...deletions.values()],managed};
+  // The location's current parent wins even when book metadata came from
+  // a different device or an older snapshot. Never mutate cached revisions.
+  return {id,books:[...books.values()].map(b=>followLocation(b,nodes)),nodes:[...nodes.values()],deletedBooks:[...deletions.values()],managed};
 }
 
 function mergeSnapshot(data, books, nodes, deletions) {
@@ -617,8 +619,8 @@ el('form').onsubmit = event => {
       const editorName=collective ? el('editorName').value.trim() : '';
       const mediaDetails = {...existing?.mediaDetails};
       for (const key of profiles[el('mediaType').value].fields) mediaDetails[key] = el('media-'+key).value.trim();
-      const placeId = el('place').value;
       const locationId = el('location').value;
+      const placeId = current.nodes.find(n=>n.id===locationId && !n.deleted)?.parent || el('place').value;
       if ((placeId && !current.nodes.some(n => !n.deleted && n.id === placeId)) ||
           (locationId && !current.nodes.some(n => !n.deleted && n.id === locationId && n.parent === placeId)))
         throw Error('Lokalizacja zmieniła się. Odśwież katalog i wybierz ją ponownie.');
@@ -699,7 +701,13 @@ const fold = text => text.toLocaleLowerCase('pl').normalize('NFD').replace(/\p{M
 function children(parent) {
   return [...nodeMap.values()].filter(n => n.parent === parent).sort((a,b) => a.name.localeCompare(b.name,'pl'));
 }
+function followLocation(book,nodes) {
+  const location=nodes.get(book.locationId);
+  if (!location?.parent || location.deleted || location.parent===book.placeId) return book;
+  return {...book,placeId:location.parent};
+}
 function fillLocation(place,location) {
+  place=nodeMap.get(location)?.parent || place;
   el('place').replaceChildren(new Option('Nie przypisano',''),...children('').map(n => new Option(n.name,n.id)));
   el('place').value = nodeMap.has(place) ? place : '';
   const options = el('place').value ? children(place) : [];
@@ -733,11 +741,15 @@ function showCatalog(data) {
     for (const loc of children(place.id)) {
       filter.add(new Option(place.name+' / '+loc.name,loc.id));
       const row = document.createElement('div');
+      row.className='locationRow';
+      row.dataset.location=loc.id;
+      const move=action('Przenieś',()=>askMove(loc,place));
+      move.className='moveLocation';
       row.append(action(loc.name,() => {
         filter.value = loc.id;
         render(catalog.books);
         page('collection');
-      }),...nodeActions(loc));
+      }),move,...nodeActions(loc));
       group.append(row);
     }
     el('tree').append(group);
@@ -885,5 +897,80 @@ el('confirmRemoval').onclick=()=>{
     removal=null;
     removeDialog.close();
     el('status').scrollIntoView({block:'nearest'});
+  });
+};
+
+const moveDialog=el('moveDialog');
+let moving;
+function locationTaken(nodes,parent,name,except) {
+  return nodes.some(n=>!n.deleted && n.id!==except && n.parent===parent && fold(n.name)===fold(name));
+}
+function updateMove() {
+  const parent=el('moveTo').value;
+  const duplicate=Boolean(parent) && locationTaken(catalog.nodes,parent,moving.loc.name,moving.loc.id);
+  el('renameRow').hidden=!duplicate;
+  el('moveName').disabled=!duplicate;
+  const name=duplicate ? el('moveName').value.trim() : moving.loc.name;
+  el('confirmMove').disabled=!parent || !name || locationTaken(catalog.nodes,parent,name,moving.loc.id);
+  el('moveHint').textContent=el('destinationRow').hidden?'Najpierw dodaj drugie miejsce w zakładce Miejsca.':
+    duplicate?'W tym miejscu jest już taka lokalizacja. Podaj inną nazwę, aby zachować obie.':'';
+}
+function askMove(loc,place) {
+  if(busy || !token) return;
+  moving={loc,place,file:catalog.id,places:nodeMap};
+  el('moveFrom').textContent=place.name+' / '+loc.name;
+  const count=catalog.books.filter(b=>b.locationId===loc.id).length;
+  el('moveCount').textContent='Pozycji w katalogu: '+count+'. Razem z lokalizacją przeniosą się wszystkie jej pozycje, także oczekujące na zapis.';
+  const targets=children('').filter(p=>p.id!==place.id);
+  el('moveTo').replaceChildren(new Option('Wybierz miejsce',''),...targets.map(p=>new Option(p.name,p.id)));
+  el('destinationRow').hidden=!targets.length;
+  if (targets.length===1) el('moveTo').value=targets[0].id;
+  el('moveName').value=loc.name;
+  updateMove();
+  moveDialog.showModal();
+}
+el('moveTo').onchange=updateMove;
+el('moveName').oninput=updateMove;
+el('cancelMove').onclick=()=>moveDialog.close();
+moveDialog.oncancel=e=>{if(busy)e.preventDefault();};
+el('moveForm').onsubmit=event=>{
+  event.preventDefault();
+  if (busy || !moveDialog.open || el('confirmMove').disabled) return;
+  const {loc,place,file}=moving;
+  const target=moving.places.get(el('moveTo').value);
+  const name=el('renameRow').hidden?loc.name:el('moveName').value.trim();
+  if (!target || target.parent || target.id===place.id || !name) return;
+  for (const control of el('moveForm').elements) control.disabled=true;
+  el('moveHint').textContent='Przenoszę lokalizację…';
+  let destination;
+  task(async()=>{
+    const current=await read();
+    const unchanged=expected=>current.nodes.some(n=>n.id===expected.id && !n.deleted &&
+      n.parent===expected.parent && n.name===expected.name && n.changeId===expected.changeId);
+    if (!file || current.id!==file || ![loc,place,target].every(unchanged) ||
+        locationTaken(current.nodes,target.id,name,loc.id)) {
+      showCatalog(current);
+      throw Error('Lista miejsc lub lokalizacji zmieniła się. Sprawdź ją i ponów przenoszenie.');
+    }
+    const next={...loc,name,parent:target.id,revision:(loc.revision||0)+1,changeId:crypto.randomUUID()};
+    current.nodes=current.nodes.map(n=>n.id===loc.id?next:n);
+    // Preserve each book ID and edit history. Only the location has a new revision.
+    current.books=current.books.map(b=>b.locationId===loc.id?{...b,placeId:target.id}:b);
+    await uploadCatalog(current);
+    const confirmed=await read();
+    showCatalog(confirmed);
+    if (confirmed.id!==file || !confirmed.nodes.some(n=>n.id===loc.id && n.changeId===next.changeId && n.parent===target.id && !n.deleted) ||
+        !confirmed.nodes.some(n=>n.id===target.id && !n.deleted && !n.parent) ||
+        confirmed.books.some(b=>b.locationId===loc.id && b.placeId!==target.id))
+      throw Error('Nie udało się potwierdzić przeniesienia. Odśwież katalog i sprawdź lokalizację.');
+    await cleanRevisions(current,confirmed);
+    destination=[...el('tree').querySelectorAll('details')].find(d=>d.dataset.id===target.id);
+    if (destination) destination.open=true;
+    el('status').textContent='Przeniesiono „'+name+'” do miejsca „'+target.name+'”.';
+  }).finally(()=>{
+    moveDialog.close();
+    for (const control of el('moveForm').elements) control.disabled=false;
+    const row=[...el('tree').querySelectorAll('.locationRow')].find(r=>r.dataset.location===loc.id);
+    (destination && row ? row : el('status')).scrollIntoView({block:'nearest'});
   });
 };

@@ -51,7 +51,9 @@ outbox=(()=>{
     el('scanSync').textContent='Oczekuje na zapis na Dysku · '+n+(warning?' — '+warning:'');
     el('syncList').replaceChildren(...rows.map(row=>{
       const li=document.createElement('li');
-      li.textContent=row.book.title+(row.location?' · '+row.location:'')+(row.photo?' · zdjęcie':'');
+      const book=followLocation(row.book,nodeMap);
+      const path=[book.placeId,book.locationId].map(id=>nodeMap.get(id)?.name).filter(Boolean).join(' / ') || row.location;
+      li.textContent=row.book.title+(path?' · '+path:'')+(row.photo?' · zdjęcie':'');
       if (photoErrors.has(row.id)) li.append(' — '+photoErrors.get(row.id).message);
       if (row.blocked) {
         li.append(' — '+row.blocked);
@@ -141,12 +143,13 @@ outbox=(()=>{
     const batch=rows.filter(r=>!r.blocked && due(r)<=Date.now()).slice(0,10);
     if (!batch.length || !token) return;
     const current=await read();
+    const nodes=new Map(current.nodes.map(n=>[n.id,n]));
     const known=new Map(current.books.map(b=>[b.id,b]));
     const deleted=new Set(current.deletedBooks?.map(d=>d.id));
     const confirmed=[],pending=[];
     let folder;
     for (const row of batch) {
-      const b=row.book,existing=known.get(row.id);
+      const b=followLocation(row.book,nodes),existing=known.get(row.id);
       if (row.fileId && row.fileId!==current.id) row.blocked='Plik katalogu zmienił się. Sprawdź Dysk.';
       else if (deleted.has(row.id)) {
         // Another device deleted a committed entry before this tab saw its receipt.
@@ -163,7 +166,7 @@ outbox=(()=>{
         row.missing=true;
       }
       if(row.blocked){await transaction(true,s=>s.put(row));notify();continue;}
-      pending.push(row);
+      pending.push({...row,book:b});
     }
     await removeConfirmed(confirmed);
     if (confirmed.length) showCatalog(current);
@@ -237,5 +240,5 @@ outbox=(()=>{
   if(channel) channel.onmessage=()=>reload().then(wake).catch(failed);
   reload().catch(()=>{unavailable='Pamięć lokalna jest niedostępna.';display();});
   return {connect,disconnect,add,wake,display,idle:()=>running,get ready(){return Boolean(owner);},
-    async uses(id){await reload();return rows.some(r=>r.book.placeId===id || r.book.locationId===id);}};
+    async uses(id){await reload();return rows.some(r=>followLocation(r.book,nodeMap).placeId===id || r.book.locationId===id);}};
 })();
