@@ -142,11 +142,16 @@ outbox=(()=>{
     if (!batch.length || !token) return;
     const current=await read();
     const known=new Map(current.books.map(b=>[b.id,b]));
+    const deleted=new Set(current.deletedBooks?.map(d=>d.id));
     const confirmed=[],pending=[];
     let folder;
     for (const row of batch) {
       const b=row.book,existing=known.get(row.id);
       if (row.fileId && row.fileId!==current.id) row.blocked='Plik katalogu zmienił się. Sprawdź Dysk.';
+      else if (deleted.has(row.id)) {
+        // Another device deleted a committed entry before this tab saw its receipt.
+        confirmed.push(row);continue;
+      }
       else if(existing) {
         if (existing.changeId===b.changeId || existing.revision>b.revision) {
           confirmed.push(row);continue;

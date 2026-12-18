@@ -137,7 +137,7 @@ html{scroll-padding-top:80px;scroll-padding-bottom:100px}
 }
 @media(max-height:500px){nav,.saveBar{position:static}}
 .saveBar{background:#f7f5ef}
-#options::after{content:"Baza książek · wersja 22.1";display:block;font-size:13px;text-align:center;color:var(--muted)}
+#options::after{content:"Baza książek · wersja 22.2";display:block;font-size:13px;text-align:center;color:var(--muted)}
 @media(max-width:760px){
  #shortcuts button span{display:grid;align-items:center;min-height:2.45em;text-wrap:balance}
  #shortcuts:has(#scanActions[hidden]) button{flex-direction:row}
@@ -205,3 +205,18 @@ html{scroll-padding-top:80px;scroll-padding-bottom:100px}
 #scanDialog :is(#fallbackOCR,#isbnOnly){width:100%;margin:8px 0}
 #scanDialog #fallbackOCR{background:var(--sage)}
 #ocrStatus.uncertain{display:block;color:#844219;background:#fff0d6;border-radius:8px;padding:10px}
+
+.bookActions{display:flex;gap:10px;margin-top:12px}
+.bookActions button{flex:1}
+#books .bookActions button{margin:0}
+#books .danger,#cancelRemoval,#cleanupNotice button{color:#992e23;background:#fff7f4;border-color:#e4bbb4}
+#cancelRemoval,#cleanupNotice button{background:var(--paper);color:var(--ink);border-color:#d6d4c9}
+#confirmRemoval{background:#a22d24;color:white}
+#removeDialog{width:min(420px,92vw);padding:20px;overflow-wrap:anywhere;border:none;border-radius:16px;background:var(--paper);color:var(--ink)}
+#removeDialog h2{font-size:24px}
+#removeDialog::backdrop{background:#20261f80}
+#removeDialog #trashRow{padding:10px 0;border-block:1px solid var(--line);font-size:15px}
+#removeWhere,#removeHint{font-size:14px;color:var(--muted)}
+#removeProgress:empty{display:none}
+#cleanupNotice{background:#fff1dc;border-radius:12px;padding:12px;margin:12px auto;font-size:14px}
+#cleanupText{display:block;overflow-wrap:anywhere;margin-bottom:8px}

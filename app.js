@@ -114,13 +114,13 @@ async function read(retry = true) {
     for (const rev of page.revisions || []) if (rev.keepForever) pinned.push(rev.id);
     pageToken = page.nextPageToken;
   } while (pageToken);
-  const books = new Map();
+  const books = new Map(), deletions = new Map();
   const nodes = new Map();
   const managed = [];
   // Legacy files may have no pinned head or Drive may omit headRevisionId.
   if (!pinned.includes(headRevisionId)) {
     const head = await request(base + '/' + id + '?alt=media');
-    mergeSnapshot(await head.json(),books,nodes);
+    mergeSnapshot(await head.json(),books,nodes,deletions);
   }
   for (const rev of pinned) {
     let snapshot = revisionCache.get(rev);
@@ -133,17 +133,28 @@ async function read(retry = true) {
         throw error;
       }
     }
-    mergeSnapshot(snapshot,books,nodes);
+    mergeSnapshot(snapshot,books,nodes,deletions);
     if (snapshot.snapshotFormat === 4) managed.push(rev);
     revisionCache.set(rev,snapshot);
     if (revisionCache.size > 6) revisionCache.delete(revisionCache.keys().next().value);
   }
   for (const rev of revisionCache.keys()) if (!pinned.includes(rev)) revisionCache.delete(rev);
-  return {id,books:[...books.values()],nodes:[...nodes.values()],managed};
+  // Compare after merging every revision. A deletion wins a simultaneous edit.
+  for (const [key,marker] of deletions) {
+    if ((books.get(key)?.revision || 0)>marker.revision) deletions.delete(key);
+    else books.delete(key);
+  }
+  return {id,books:[...books.values()],nodes:[...nodes.values()],deletedBooks:[...deletions.values()],managed};
 }
 
-function mergeSnapshot(data, books, nodes) {
+function mergeSnapshot(data, books, nodes, deletions) {
   if (data.version !== 1 || !Array.isArray(data.books) || !data.books.every(b => b && typeof b.title === 'string' && typeof b.author === 'string' && typeof b.id === 'string')) throw Error('Nieprawidłowy format pliku testowego.');
+  if (data.deletedBooks!==undefined) {
+    if (!Array.isArray(data.deletedBooks) || !data.deletedBooks.every(d=>d && typeof d.id==='string' &&
+        Number.isSafeInteger(d.revision) && d.revision>0 && typeof d.changeId==='string'))
+      throw Error('Nie można odczytać historii usunięć.');
+    mergeRecords(data.deletedBooks,deletions);
+  }
   mergeRecords(data.books, books);
   mergeRecords(data.nodes || [], nodes);
 }
@@ -508,7 +519,12 @@ function render(books,more=false) {
       el('heading').scrollIntoView();
       el('titleInput').focus();
     };
-    card.append(edit);
+    const actions=document.createElement('div');
+    actions.className='bookActions';
+    const remove=action('Usuń',()=>askRemoval(book,place,location));
+    remove.className='danger';
+    actions.append(edit,remove);
+    card.append(actions);
     row.append(card);
     el('books').append(row);
   }
@@ -545,6 +561,7 @@ el('login').onclick = () => task(async () => {
   });
   await outbox.idle();
   localStorage.setItem('test-client-id', client);
+  clearCleanup();
   outbox.disconnect();
   token=nextToken.value;
   canWriteCovers=nextToken.covers;
@@ -620,11 +637,16 @@ el('form').onsubmit = event => {
         await uploadCatalog(current);
       }
     }
+    let cleanup='';
     if (!local) {
       progressText('Potwierdzam zapis…');
       const confirmed = await read();
       if (!confirmed.books.some(book => book.id === id && book.changeId === draftId)) throw Error('Dysk nie potwierdził wpisu. Ponów zapis.');
       showCatalog(confirmed);
+      const saved=confirmed.books.find(b=>b.id===id);
+      if (editing?.cover && saved.cover && editing.cover!==saved.cover) {
+        cleanup=await cleanPhoto(editing,confirmed);
+      }
       if (needsUpload) await cleanRevisions(current,confirmed);
     }
     const series = seriesActive, resumeCover=repeatCover;
@@ -637,7 +659,7 @@ el('form').onsubmit = event => {
       profileForm();
       fillLocation(savedPlace,savedLocation);
     }
-    progressText(local?'Zapisano na urządzeniu.':'Zapisano na Dysku.');
+    progressText(local?'Zapisano na urządzeniu.':('Zapisano na Dysku. '+cleanup).trim());
     if (el('entry').hidden) return;
     if (edited) {page('collection');return;}
     window.scrollTo(0,0);
@@ -648,7 +670,7 @@ el('form').onsubmit = event => {
 };
 
 async function uploadCatalog(current) {
-      const body = JSON.stringify({version:1,snapshotFormat:4,books:current.books,nodes:current.nodes});
+      const body = JSON.stringify({version:1,snapshotFormat:4,books:current.books,nodes:current.nodes,deletedBooks:current.deletedBooks || []});
       if (current.id) {
         await request(upload + '/' + current.id + '?uploadType=media&keepRevisionForever=true',{
           method:'PATCH', headers:{'Content-Type':'application/json'}, body
@@ -763,3 +785,105 @@ el('addPlace').onclick = () => changeNode(null,'');
 el('search').oninput = el('filter').onchange = () => render(catalog.books);
 covers.init();
 showCatalog(catalog);
+
+// Failed file operations are separate from successful catalogue changes.
+// A retry always checks the current catalogue and file ownership again.
+const cleanupQueue=new Map();
+function displayCleanup() {
+  const item=cleanupQueue.values().next().value;
+  el('cleanupNotice').hidden=!item;
+  el('cleanupText').textContent=item ?
+    'Katalog zapisany. Nie potwierdzono przeniesienia zdjęcia „'+item.title+'” do kosza. '+item.reason+
+    (cleanupQueue.size>1?' Oczekujące zdjęcia: '+cleanupQueue.size+'.':''):'';
+}
+function clearCleanup() {
+  cleanupQueue.clear();
+  displayCleanup();
+}
+async function cleanPhoto(book,confirmed) {
+  try {
+    const result=await covers.trashUnused(book.cover,confirmed);
+    cleanupQueue.delete(book.cover);
+    displayCleanup();
+    return result;
+  } catch(e) {
+    cleanupQueue.set(book.cover,{title:book.title,cover:book.cover,file:confirmed.id,reason:e.message});
+    displayCleanup();
+    return 'Nie potwierdzono przeniesienia zdjęcia do kosza.';
+  }
+}
+el('retryCleanup').onclick=()=>task(async()=>{
+  const item=cleanupQueue.values().next().value;
+  if (!item) return;
+  const current=await read();
+  if (!item.file || item.file!==current.id) throw Error('Plik katalogu się zmienił. Zachowano zdjęcie.');
+  el('status').textContent=await cleanPhoto(item,current);
+});
+el('dismissCleanup').onclick=()=>{
+  if (busy) return;
+  cleanupQueue.delete(cleanupQueue.keys().next().value);
+  displayCleanup();
+};
+
+const removeDialog=el('removeDialog');
+let removal;
+function askRemoval(book,place,location) {
+  if (busy || !token) {
+    el('status').textContent=busy?'Poczekaj na zakończenie zapisu.':'Połącz się z Google, aby usunąć pozycję.';
+    return;
+  }
+  removal={book,file:catalog.id};
+  const kind=covers.photoKind(book,catalog.books);
+  el('removeItem').textContent=[book.title,book.author].filter(Boolean).join(' — ');
+  el('removeWhere').textContent=[place,location].filter(Boolean).join(' / ') || 'Bez lokalizacji';
+  el('trashRow').hidden=kind!=='drive';
+  el('trashPhoto').checked=kind==='drive';
+  el('removeHint').textContent={
+    drive:'Zdjęcie używane przez inną pozycję pozostanie na Dysku.',
+    shared:'Zdjęcie pozostanie na Dysku, bo korzysta z niego także inna pozycja.',
+    legacy:'Starsze zdjęcie w ukrytych danych aplikacji pozostanie na Dysku.',
+    external:book.cover?'Zewnętrzne zdjęcie pozostanie u źródła.':''
+  }[kind]+(editing?.id===book.id?' Niezapisane zmiany w edycji tej pozycji zostaną odrzucone.':'');
+  el('removeProgress').textContent='';
+  removeDialog.showModal();
+}
+removeDialog.oncancel=e=>{if(busy)e.preventDefault();};
+el('cancelRemoval').onclick=()=>removeDialog.close();
+el('confirmRemoval').onclick=()=>{
+  if (!removal || busy || !removeDialog.open) return;
+  const {book,file}=removal,trash=el('trashPhoto').checked;
+  el('cancelRemoval').disabled=el('confirmRemoval').disabled=el('trashPhoto').disabled=true;
+  el('removeProgress').textContent='Sprawdzam pozycję na Dysku…';
+  task(async()=>{
+    const current=await read();
+    const found=current.books.find(b=>b.id===book.id);
+    if (!found || !file || file!==current.id || found.changeId!==book.changeId ||
+        found.revision!==book.revision || found.cover!==book.cover) {
+      showCatalog(current);
+      throw Error('Pozycja została zmieniona lub usunięta. Sprawdź aktualny katalog.');
+    }
+    const marker={id:book.id,revision:(found.revision||0)+1,changeId:crypto.randomUUID()};
+    current.books=current.books.filter(b=>b.id!==book.id);
+    (current.deletedBooks ||= []).push(marker);
+    el('removeProgress').textContent='Usuwam wpis z katalogu…';
+    await uploadCatalog(current);
+    const confirmed=await read();
+    if (confirmed.id!==file || confirmed.books.some(b=>b.id===book.id) ||
+        !confirmed.deletedBooks?.some(d=>d.id===book.id && d.changeId===marker.changeId))
+      throw Error('Brak potwierdzenia usunięcia. Odśwież katalog. Zdjęcie pozostawiono na Dysku.');
+    if (editing?.id===book.id) openForm();
+    showCatalog(confirmed);
+    let note='';
+    if (trash) {
+      el('removeProgress').textContent='Sprawdzam zdjęcie…';
+      note=await cleanPhoto(found,confirmed);
+    }
+    await cleanRevisions(current,confirmed);
+    el('status').textContent=('Usunięto pozycję „'+book.title+'”. '+note).trim();
+  }).finally(()=>{
+    el('cancelRemoval').disabled=el('confirmRemoval').disabled=el('trashPhoto').disabled=false;
+    removal=null;
+    removeDialog.close();
+    el('status').scrollIntoView({block:'nearest'});
+  });
+};

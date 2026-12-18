@@ -581,7 +581,8 @@ const covers = (() => {
       editor ||= coverPerspective(el('framing'),changed);
       lastItem=el('mediaType').value==='Inne';
       editor.load(source,lastItem);
-      el('coverInfo').textContent='Po zapisaniu zdjęcie trafi do folderu „'+coverPath+'” na Dysku Google.';
+      el('coverInfo').textContent='Po zapisaniu zdjęcie trafi do folderu „'+coverPath+'” na Dysku Google.'+
+        (driveId.test(original?.cover)?' Poprzednie zdjęcie trafi do kosza, jeśli nie jest używane przez inną pozycję.':'');
     } catch {
       if (current===generation) el('coverInfo').textContent='Nie udało się otworzyć edytora. Wybierz zdjęcie ponownie lub cofnij zmianę.';
     }
@@ -640,11 +641,57 @@ const covers = (() => {
     book.cover=removed ? '' : uploaded;
     book.thumbnail='';
   }
+  // Only application-created links are eligible. Count alternate Drive links
+  // from CSV as references as well, even if they cannot be trashed here.
+  function usedBy(books,id) {
+    return books.some(({cover})=>{
+      if (privateId.exec(cover)?.[1]===id) return true;
+      if (!cover) return false;
+      try {
+        const url=new URL(cover);
+        return ['drive.google.com','drive.usercontent.google.com','docs.google.com'].includes(url.hostname) &&
+          (url.searchParams.get('id')===id || url.pathname.split('/').includes(id));
+      } catch {return false;}
+    });
+  }
+  function photoKind(book,books) {
+    const id=driveId.exec(book.cover)?.[1];
+    if (!id) return privateId.test(book.cover)?'legacy':'external';
+    return usedBy(books.filter(b=>b.id!==book.id),id)?'shared':'drive';
+  }
+  async function trashUnused(cover,confirmed) {
+    const id=driveId.exec(cover)?.[1];
+    if (!id) return privateId.test(cover)?'Starsze zdjęcie w ukrytych danych aplikacji pozostaje na Dysku.':'';
+    const shared='Zachowano zdjęcie używane przez inną pozycję.';
+    if (usedBy(confirmed.books,id)) return shared;
+    if (!canWriteCovers) throw Error('Brak dostępu do plików na Dysku.');
+    async function metadata(key) {
+      const fields='id,mimeType,parents,ownedByMe,shared,trashed,appProperties,capabilities(canTrash)';
+      return (await request(base+'/'+encodeURIComponent(key)+'?fields='+fields)).json();
+    }
+    const file=await metadata(id);
+    if (file.trashed) return 'Zdjęcie jest już w koszu.';
+    const keep='Zachowano plik. Do kosza mogą trafić tylko prywatne zdjęcia z folderu okładek tej aplikacji.';
+    if (file.id!==id || file.mimeType!=='image/jpeg' || !file.ownedByMe || file.shared!==false ||
+        !file.capabilities?.canTrash || file.parents?.length!==1) return keep;
+    const directory=await metadata(file.parents[0]);
+    if (directory.id!==file.parents[0] || directory.mimeType!==folderType || directory.trashed ||
+        directory.appProperties?.libraryFolder!=='covers' || !directory.ownedByMe || directory.shared!==false) return keep;
+    const latest=await read();
+    if (!confirmed.id || latest.id!==confirmed.id) throw Error('Zmieniono plik katalogu.');
+    if (usedBy(latest.books,id)) return shared;
+    const result=await (await request(base+'/'+id+'?fields=id,trashed',{
+      method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})
+    })).json();
+    if (result.id!==id || result.trashed!==true) throw Error('Dysk nie potwierdził przeniesienia zdjęcia.');
+    cache.delete(id);
+    return 'Zdjęcie przeniesiono do kosza na Dysku.';
+  }
   function savedPhotoId() {
     if (removed || source) return null;
     return privateId.exec(original?.cover)?.[1] || driveId.exec(original?.cover)?.[1];
   }
-  return {init,attach,coverFolder,uploadQueued,
+  return {init,attach,coverFolder,uploadQueued,photoKind,trashUnused,
     hasPhoto:()=>Boolean((source && !candidate && editor) || savedPhotoId()),
     itemPhoto:()=>savedPhotoId()?load(savedPhotoId()):editor?.jpeg(),
     currentPhoto:()=>source && !candidate && editor ? editor.jpeg() : null,

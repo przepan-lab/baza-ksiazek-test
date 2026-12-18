@@ -114,7 +114,8 @@ async function decodeCatalog(source) {
 function planImport(current,items) {
   const nodeKeys=new Map(current.nodes.filter(n=>!n.deleted).map(n=>[JSON.stringify([n.parent,n.name]),n.id]));
   const books=new Set(current.books.map(b=>b.id));
-  const result={books:[],nodes:[],skipped:0};
+  const removed=new Map(current.deletedBooks?.map(d=>[d.id,d.revision]));
+  const result={books:[],nodes:[],skipped:0,restored:0};
   function locate(parent,name) {
     if (!name) return '';
     const key=JSON.stringify([parent,name]);
@@ -129,7 +130,15 @@ function planImport(current,items) {
     if (item.book && books.has(item.book.id)) {result.skipped++;continue;}
     const placeId=locate('',item.place);
     const locationId=locate(placeId,item.location);
-    if (item.book) result.books.push({...item.book,placeId,locationId});
+    if (item.book) {
+      const book={...item.book,placeId,locationId};
+      if (removed.has(book.id)) {
+        result.restored++;
+        book.revision=removed.get(book.id)+1;
+        book.changeId=crypto.randomUUID();
+      }
+      result.books.push(book);
+    }
   }
   return result;
 }
@@ -148,7 +157,7 @@ async function preview(source) {
   const rows=await decodeCatalog(source);
   const plan=planImport(await read(),rows);
   pendingRows=rows;
-  el('preview').textContent='Pozycje do dodania: '+plan.books.length+'. Nowe miejsca i lokalizacje: '+plan.nodes.length+'. Już obecne ID: '+plan.skipped+'.';
+  el('preview').textContent='Pozycje do dodania: '+plan.books.length+'. Nowe miejsca i lokalizacje: '+plan.nodes.length+'. Już obecne ID: '+plan.skipped+'.'+(plan.restored?' W tym wcześniej usunięte do przywrócenia: '+plan.restored+'.':'');
   el('importCsv').hidden=!plan.books.length && !plan.nodes.length;
 }
 el('csvFile').onchange=()=>task(async()=>{
@@ -160,6 +169,7 @@ el('importCsv').onclick=()=>task(async()=>{
   if (!pendingRows) return;
   const current=await read();
   const plan=planImport(current,pendingRows);
+  if (plan.restored && !confirm('Import przywróci usunięte pozycje ('+plan.restored+'). Zdjęcia z kosza trzeba przywrócić osobno na Dysku. Kontynuować?')) return;
   current.nodes.push(...plan.nodes);
   for (const b of plan.books) current.books.push(b);
   if (plan.nodes.length || plan.books.length) await uploadCatalog(current);
